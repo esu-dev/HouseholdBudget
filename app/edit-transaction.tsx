@@ -11,6 +11,7 @@ import { useAppColorScheme } from '../hooks/useAppColorScheme';
 import { csvImportService } from '../services/csvImportService';
 import { databaseService } from '../services/database';
 import { useTransactionStore } from '../store/useTransactionStore';
+import { TransactionBadges } from '../components/TransactionBadges';
 
 
 
@@ -1847,6 +1848,7 @@ export default function EditTransactionScreen() {
                               <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>
                                 {tx.memo || ''}
                               </Text>
+                              <TransactionBadges tx={tx} />
                             </View>
                             <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text }}>
                               ¥{Math.abs(tx.amount).toLocaleString()}

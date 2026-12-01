@@ -35,9 +35,26 @@ export const csvImportService = {
   },
 
   async parseCsvFromUri(fileUri: string, cardType: CardType, accountId: string): Promise<CsvImportResult> {
+    let tempUri: string | null = null;
     try {
+      let targetUri = fileUri;
+      if (fileUri.startsWith('content://') && FileSystem.cacheDirectory) {
+        tempUri = `${FileSystem.cacheDirectory}shared_import_${Date.now()}.csv`;
+        await FileSystem.copyAsync({
+          from: fileUri,
+          to: tempUri,
+        });
+        targetUri = tempUri;
+      } else if (targetUri.startsWith('file://')) {
+        try {
+          targetUri = encodeURI(decodeURIComponent(targetUri));
+        } catch {
+          // Keep original URI if decoding fails
+        }
+      }
+
       // Read as Base64 to handle different encodings (like Shift-JIS)
-      const base64Content = await FileSystem.readAsStringAsync(fileUri, {
+      const base64Content = await FileSystem.readAsStringAsync(targetUri, {
         encoding: FileSystem.EncodingType.Base64,
       });
 

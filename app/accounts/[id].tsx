@@ -9,6 +9,7 @@ import { useAppColorScheme } from '../../hooks/useAppColorScheme';
 import { csvImportService } from '../../services/csvImportService';
 import { databaseService } from '../../services/database';
 import { useTransactionStore } from '../../store/useTransactionStore';
+import { TransactionBadges } from '../../components/TransactionBadges';
 
 const getNormalizedText = (value?: string | null) => (value ?? '').trim().toLowerCase();
 
@@ -45,7 +46,12 @@ export default function AccountHistoryScreen() {
 
     const account = accounts.find(a => a.id === id);
     const balance = accountBalances[id as string] ?? 0;
-    const totalNetWorth = Object.values(accountBalances).reduce((sum, b) => sum + b, 0);
+    const totalNetWorth = useMemo(() => {
+        return accounts.reduce((sum, a) => {
+            if (a.excludeFromNetWorth) return sum;
+            return sum + (accountBalances[a.id] || 0);
+        }, 0);
+    }, [accountBalances, accounts]);
 
     const nextWithdrawals = useMemo(() => {
         if (!account || account.type !== 'card' || account.withdrawalDay == null) return [];
@@ -1307,6 +1313,7 @@ export default function AccountHistoryScreen() {
                                                             <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.indigo }}>{txDate}</Text>
                                                             <Text style={{ fontSize: 14, fontWeight: 'bold', color: colors.text, marginTop: 2 }} numberOfLines={1}>{tx.payee || '利用先不明'}</Text>
                                                             <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>{tx.memo || ''}</Text>
+                                                            <TransactionBadges tx={tx} />
                                                         </View>
                                                         <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text }}>¥{Math.abs(tx.amount).toLocaleString()}</Text>
                                                     </TouchableOpacity>

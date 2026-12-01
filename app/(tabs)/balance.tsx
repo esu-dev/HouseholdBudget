@@ -10,6 +10,7 @@ import { emailImportService } from '../../services/emailImportService';
 import { gmailService } from '../../services/gmailService';
 import { useTransactionStore } from '../../store/useTransactionStore';
 import { useWishlistStore } from '../../store/useWishlistStore';
+import { TransactionBadges } from '../../components/TransactionBadges';
 
 // Expo Goで実行されているかを判別
 const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
@@ -977,6 +978,7 @@ export default function BalanceScreen() {
                                                             <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.primary }}>{txDate}</Text>
                                                             <Text style={{ fontSize: 14, fontWeight: 'bold', color: colors.text, marginTop: 2 }} numberOfLines={1}>{tx.payee || '利用先不明'}</Text>
                                                             <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 2 }} numberOfLines={1}>{tx.memo || ''}</Text>
+                                                            <TransactionBadges tx={tx} />
                                                         </View>
                                                         <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text }}>¥{Math.abs(tx.amount).toLocaleString()}</Text>
                                                     </TouchableOpacity>

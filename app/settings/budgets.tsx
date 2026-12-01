@@ -208,11 +208,11 @@ export default function BudgetSettingsScreen() {
         try {
             // 月収予想の保存
             const expectedIncome = parseInt(localExpectedMonthlyIncome) || 0;
-            await updateExpectedMonthlyIncome(expectedIncome);
+            await updateExpectedMonthlyIncome(expectedIncome, monthStr);
 
             // 希望貯金額の保存
             const savingsAmount = parseInt(localSavingsGoal) || 0;
-            await updateSavingsGoal(savingsAmount);
+            await updateSavingsGoal(savingsAmount, monthStr);
 
             // カテゴリ別予算の保存
             for (const categoryId in localBudgets) {

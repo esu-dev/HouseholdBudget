@@ -28,8 +28,8 @@ interface TransactionState {
   fetchData: (baseDate?: string) => Promise<void>;
   fetchBudgets: (month: string) => Promise<void>;
   fetchStatistics: (baseDate?: string) => Promise<void>;
-  updateExpectedMonthlyIncome: (amount: number) => Promise<void>;
-  updateSavingsGoal: (amount: number) => Promise<void>;
+  updateExpectedMonthlyIncome: (amount: number, month?: string) => Promise<void>;
+  updateSavingsGoal: (amount: number, month?: string) => Promise<void>;
   updateIncomeCategoriesForAverage: (categoryIds: string[]) => Promise<void>;
   addTransaction: (transaction: CreateTransactionInput) => Promise<void>;
   addTransactions: (transactions: CreateTransactionInput[]) => Promise<void>;
@@ -92,17 +92,22 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
   fetchData: async (baseDate?: string) => {
     set({ isLoading: true });
     try {
-      const [transactions, accounts, balances, categories, expectedMonthlyIncome, savingsGoal, incomeCats, csvMappings, fixedExpenses] = await Promise.all([
+      const targetMonth = baseDate ? baseDate.slice(0, 7) : `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+      const [transactions, accounts, balances, categories, monthlyExpectedIncome, fallbackExpectedIncome, monthlySavingsGoal, fallbackSavingsGoal, incomeCats, csvMappings, fixedExpenses] = await Promise.all([
         databaseService.getAllTransactions(),
         databaseService.getAllAccounts(),
         databaseService.getAccountBalances(),
         databaseService.getAllMajorCategories(),
+        databaseService.getSetting(`expected_monthly_income_${targetMonth}`),
         databaseService.getSetting('expected_monthly_income'),
+        databaseService.getSetting(`savings_goal_${targetMonth}`),
         databaseService.getSetting('savings_goal'),
         databaseService.getSetting('income_categories_for_average'),
         databaseService.getAllCsvAccountMappings(),
         databaseService.getAllFixedExpenses(),
       ]);
+      const expectedMonthlyIncome = monthlyExpectedIncome ?? fallbackExpectedIncome;
+      const savingsGoal = monthlySavingsGoal ?? fallbackSavingsGoal;
 
       const incomeCategoryIds = incomeCats ? JSON.parse(incomeCats) : [];
       
@@ -141,8 +146,20 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
 
   fetchBudgets: async (month: string) => {
     try {
-      const budgets = await databaseService.getBudgetsByMonth(month);
-      set({ budgets });
+      const [budgets, monthlyExpectedIncome, fallbackExpectedIncome, monthlySavingsGoal, fallbackSavingsGoal] = await Promise.all([
+        databaseService.getBudgetsByMonth(month),
+        databaseService.getSetting(`expected_monthly_income_${month}`),
+        databaseService.getSetting('expected_monthly_income'),
+        databaseService.getSetting(`savings_goal_${month}`),
+        databaseService.getSetting('savings_goal'),
+      ]);
+      const expectedIncomeStr = monthlyExpectedIncome ?? fallbackExpectedIncome;
+      const savingsGoalStr = monthlySavingsGoal ?? fallbackSavingsGoal;
+      set({
+        budgets,
+        expectedMonthlyIncome: expectedIncomeStr ? parseInt(expectedIncomeStr) : 0,
+        savingsGoal: savingsGoalStr ? parseInt(savingsGoalStr) : 0,
+      });
     } catch (error) {
       set({ error: 'Failed to fetch budgets' });
     }
@@ -168,9 +185,10 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     }
   },
 
-  updateExpectedMonthlyIncome: async (amount: number) => {
+  updateExpectedMonthlyIncome: async (amount: number, month?: string) => {
     try {
-      await databaseService.updateSetting('expected_monthly_income', amount.toString());
+      const key = month ? `expected_monthly_income_${month}` : 'expected_monthly_income';
+      await databaseService.updateSetting(key, amount.toString());
       set({ expectedMonthlyIncome: amount });
     } catch (error) {
       set({ error: 'Failed to update expected monthly income' });
@@ -187,9 +205,10 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     }
   },
 
-  updateSavingsGoal: async (amount: number) => {
+  updateSavingsGoal: async (amount: number, month?: string) => {
     try {
-      await databaseService.updateSetting('savings_goal', amount.toString());
+      const key = month ? `savings_goal_${month}` : 'savings_goal';
+      await databaseService.updateSetting(key, amount.toString());
       set({ savingsGoal: amount });
     } catch (error) {
       set({ error: 'Failed to update savings goal' });

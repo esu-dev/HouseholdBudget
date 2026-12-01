@@ -36,8 +36,25 @@ export const externalCsvImportService = {
   },
 
   async parseCsvFromUri(fileUri: string): Promise<{ data: string[][], type: ExternalCsvType } | null> {
+    let tempUri: string | null = null;
     try {
-      const base64Content = await FileSystem.readAsStringAsync(fileUri, {
+      let targetUri = fileUri;
+      if (fileUri.startsWith('content://') && FileSystem.cacheDirectory) {
+        tempUri = `${FileSystem.cacheDirectory}shared_external_import_${Date.now()}.csv`;
+        await FileSystem.copyAsync({
+          from: fileUri,
+          to: tempUri,
+        });
+        targetUri = tempUri;
+      } else if (targetUri.startsWith('file://')) {
+        try {
+          targetUri = encodeURI(decodeURIComponent(targetUri));
+        } catch {
+          // Keep original URI if decoding fails
+        }
+      }
+
+      const base64Content = await FileSystem.readAsStringAsync(targetUri, {
         encoding: FileSystem.EncodingType.Base64,
       });
 
