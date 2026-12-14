@@ -1219,21 +1219,57 @@ export const databaseService = {
     return result.lastInsertRowId;
   },
 
-  async updateWishlistItem(input: UpdateWishlistInput): Promise<void> {
+  async updateWishlistItem(input: UpdateWishlistInput): Promise<string[]> {
     const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
-    const current = await this.getWishlistItemById(input.id);
-    if (!current) return;
-    await db.runAsync(
-      'UPDATE wishlists SET name = ?, target_amount = ?, memo = ?, category_id = ?, target_date = ?, status = ?, display_order = ? WHERE id = ?',
-      input.name ?? current.name,
-      input.target_amount ?? current.target_amount,
-      input.memo !== undefined ? input.memo : current.memo,
-      input.category_id !== undefined ? input.category_id : current.category_id,
-      input.target_date !== undefined ? input.target_date : current.target_date,
-      input.status ?? current.status,
-      input.display_order ?? current.display_order,
-      input.id
-    );
+    await db.execAsync('BEGIN TRANSACTION;');
+    try {
+      const current = await db.getFirstAsync<WishlistItem>(
+        'SELECT * FROM wishlists WHERE id = ?',
+        input.id
+      );
+      if (!current) {
+        await db.execAsync('COMMIT;');
+        return [];
+      }
+
+      const completingItem = input.status === 'completed' && current.status !== 'completed';
+      let affectedAccountIds: string[] = [];
+      if (completingItem) {
+        const savings = await db.getAllAsync<{ transaction_id: number | null; account_id: string }>(
+          'SELECT transaction_id, account_id FROM wishlist_savings WHERE wishlist_id = ?',
+          input.id
+        );
+        affectedAccountIds = Array.from(new Set(savings.map((saving) => saving.account_id)));
+        const transactionIds = savings
+          .map((saving) => saving.transaction_id)
+          .filter((transactionId): transactionId is number => transactionId !== null);
+
+        if (transactionIds.length > 0) {
+          const placeholders = transactionIds.map(() => '?').join(',');
+          await db.runAsync(`DELETE FROM transactions WHERE id IN (${placeholders})`, ...transactionIds);
+        }
+        await db.runAsync('DELETE FROM wishlist_savings WHERE wishlist_id = ?', input.id);
+      }
+
+      await db.runAsync(
+        'UPDATE wishlists SET name = ?, target_amount = ?, saved_amount = ?, memo = ?, category_id = ?, target_date = ?, status = ?, display_order = ? WHERE id = ?',
+        input.name ?? current.name,
+        input.target_amount ?? current.target_amount,
+        completingItem ? 0 : current.saved_amount,
+        input.memo !== undefined ? input.memo : current.memo,
+        input.category_id !== undefined ? input.category_id : current.category_id,
+        input.target_date !== undefined ? input.target_date : current.target_date,
+        input.status ?? current.status,
+        input.display_order ?? current.display_order,
+        input.id
+      );
+
+      await db.execAsync('COMMIT;');
+      return affectedAccountIds;
+    } catch (e) {
+      await db.execAsync('ROLLBACK;');
+      throw e;
+    }
   },
 
   async deleteWishlistItem(id: number): Promise<{ affectedAccountIds: string[] }> {
@@ -1303,11 +1339,9 @@ export const databaseService = {
 
       // 3. wishlists の saved_amount を更新
       const newSavedAmount = item.saved_amount + Math.abs(input.amount);
-      const newStatus = newSavedAmount >= item.target_amount ? 'completed' : item.status;
       await db.runAsync(
-        'UPDATE wishlists SET saved_amount = ?, status = ? WHERE id = ?',
+        'UPDATE wishlists SET saved_amount = ? WHERE id = ?',
         newSavedAmount,
-        newStatus,
         input.wishlist_id
       );
 
