@@ -18,18 +18,31 @@ class RakutenCardParser implements EmailParser {
   fromAddress = 'info@mail.rakuten-card.co.jp';
 
   parse(body: string, messageId: string): ParsedEmailTransaction[] {
+    const logger = useDeveloperStore.getState();
     const amountMatch = body.match(/利用金額：\s*([\d,]+)\s*円/);
     const dateMatch = body.match(/利用日：\s*(\d{4}\/\d{2}\/\d{2})/);
     const merchantMatch = body.match(/利用先：\s*(.*)/);
 
     if (amountMatch && dateMatch && merchantMatch) {
-      return [{
-        amount: -parseInt(amountMatch[1].replace(/,/g, '')),
-        date: new Date(dateMatch[1]).toISOString(),
-        payee: merchantMatch[1].trim(),
-        gmail_message_id: messageId,
-      }];
+      try {
+        return [{
+          amount: -parseInt(amountMatch[1].replace(/,/g, '')),
+          date: new Date(dateMatch[1]).toISOString(),
+          payee: merchantMatch[1].trim(),
+          gmail_message_id: messageId,
+        }];
+      } catch (e) {
+        logger.addLog('error', `Rakuten parse error (${messageId}): ${e}`);
+        return [];
+      }
     }
+
+    logger.addLog(
+      'warn',
+      `Rakuten parse failed (${messageId}): amount=${Boolean(amountMatch)}, date=${Boolean(dateMatch)}, merchant=${Boolean(merchantMatch)}`
+    );
+    const preview = body.replace(/\r\n/g, '\n').slice(0, 500);
+    logger.addLog('debug', `Rakuten body preview (${messageId}):\n${preview}`);
     return [];
   }
 }

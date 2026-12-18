@@ -1,6 +1,7 @@
-import { useFont } from '@shopify/react-native-skia';
+import { Circle, useFont } from '@shopify/react-native-skia';
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
+import { runOnJS, useAnimatedReaction } from 'react-native-reanimated';
 import { Area, CartesianChart, Line, useChartPressState } from 'victory-native';
 import { useAppColorScheme } from '../hooks/useAppColorScheme';
 import {
@@ -61,12 +62,32 @@ export const NetWorthTrendChart = ({
     granularity
   );
 
-  // 追加された Roboto フォントを読み込む
-  const font = useFont(require('../assets/fonts/Roboto.ttf'), 12);
-  const { state: chartPressState, isActive: isChartPressed } = useChartPressState({
+  // 日本語（「月」など）を描画するため NotoSansJP フォントを読み込む
+  const font = useFont(require('../assets/fonts/NotoSansJP.ttf'), 12);
+  const { state: chartPressState } = useChartPressState({
     x: '',
     y: { amount: 0 },
   });
+  const [selectedIndex, setSelectedIndex] = React.useState<number | null>(null);
+
+  React.useEffect(() => {
+    setSelectedIndex(null);
+  }, [period, granularity, netWorthTrendData.length]);
+
+  useAnimatedReaction(
+    () => ({
+      isActive: chartPressState.isActive.value,
+      index: chartPressState.matchedIndex.value,
+    }),
+    (current, previous) => {
+      if (current.isActive && current.index >= 0) {
+        if (!previous?.isActive || current.index !== previous.index) {
+          runOnJS(setSelectedIndex)(current.index);
+        }
+      }
+    },
+    []
+  );
 
   // データの統計情報を計算
   const stats = React.useMemo(() => {
@@ -125,8 +146,8 @@ export const NetWorthTrendChart = ({
 
   const formatAmount = (val: number) => `¥${val.toLocaleString()}`;
   const selectedPoint =
-    isChartPressed && chartPressState.matchedIndex.value >= 0
-      ? netWorthTrendData[chartPressState.matchedIndex.value]
+    selectedIndex !== null && selectedIndex >= 0 && selectedIndex < netWorthTrendData.length
+      ? netWorthTrendData[selectedIndex]
       : null;
 
   const granularityBadgeText = {
@@ -200,28 +221,48 @@ export const NetWorthTrendChart = ({
             },
           }}
         >
-          {({ points, chartBounds }) => (
-            <>
-              <Area
-                points={points.amount}
-                y0={chartBounds.bottom}
-                color="#10b98120"
-                animate={{ type: 'timing', duration: 700 }}
-              />
-              <Line
-                points={points.amount}
-                color="#10b981"
-                strokeWidth={3}
-                animate={{ type: 'timing', duration: 700 }}
-              />
-            </>
-          )}
+          {({ points, chartBounds }) => {
+            const activePoint =
+              selectedIndex !== null && selectedIndex >= 0 && selectedIndex < points.amount.length
+                ? points.amount[selectedIndex]
+                : null;
+            return (
+              <>
+                <Area
+                  points={points.amount}
+                  y0={chartBounds.bottom}
+                  color="#10b98120"
+                  animate={{ type: 'timing', duration: 700 }}
+                />
+                <Line
+                  points={points.amount}
+                  color="#10b981"
+                  strokeWidth={3}
+                  animate={{ type: 'timing', duration: 700 }}
+                />
+                {activePoint && activePoint.y !== null && activePoint.y !== undefined && (
+                  <>
+                    <Circle cx={activePoint.x} cy={activePoint.y} r={6} color="#10b981" />
+                    <Circle cx={activePoint.x} cy={activePoint.y} r={3} color="#ffffff" />
+                  </>
+                )}
+              </>
+            );
+          }}
         </CartesianChart>
       </View>
 
       {selectedPoint && (
         <View className="mt-3 px-4 py-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border border-emerald-100 dark:border-emerald-900/30">
-          <Text className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">選択した時点</Text>
+          <View className="flex-row justify-between items-center">
+            <Text className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">選択した時点</Text>
+            <TouchableOpacity
+              onPress={() => setSelectedIndex(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text className="text-[10px] text-slate-400 dark:text-slate-500 font-bold">✕ 閉じる</Text>
+            </TouchableOpacity>
+          </View>
           <View className="flex-row justify-between items-center mt-1">
             <Text className="text-xs text-slate-600 dark:text-slate-300">{selectedPoint.date}</Text>
             <Text className="text-base font-bold text-emerald-700 dark:text-emerald-300">
