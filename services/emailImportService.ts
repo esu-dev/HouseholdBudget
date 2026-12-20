@@ -109,6 +109,15 @@ export const emailImportService = {
       return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     };
 
+    const dateMode = (await databaseService.getSetting('gmail_import_date_mode')) || 'auto';
+    const manualDateRaw = await databaseService.getSetting('gmail_import_manual_date');
+    const normalizedManualDate = manualDateRaw
+      ? manualDateRaw.trim().replace(/-/g, '/')
+      : null;
+    const isValidManualDate = Boolean(
+      normalizedManualDate && /^\d{4}\/\d{2}\/\d{2}$/.test(normalizedManualDate)
+    );
+
     // lastEmailImportedAt が設定されていれば「1日前」の日付を返し、未設定なら null（全期間検索）
     const getAfterDate = (accountId: string | null): string | null => {
       if (dateMode === 'manual') {
@@ -315,8 +324,11 @@ export const emailImportService = {
           await databaseService.updateLastEmailImportedAt(accountId, now);
         }
       }
-
-      logger.addLog('info', `Import process finished. Results: ${JSON.stringify(results)}`);
-      return results;
+    } else {
+      logger.addLog('warn', `Skipped updating lastEmailImportedAt because ${results.failed} message(s) failed to parse.`);
     }
-  };
+
+    logger.addLog('info', `Import process finished. Results: ${JSON.stringify(results)}`);
+    return results;
+  }
+};
