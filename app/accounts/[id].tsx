@@ -278,9 +278,8 @@ export default function AccountHistoryScreen() {
             const existingTransactions = await databaseService.getAllTransactions();
             const accountMappings = await databaseService.getAllCsvAccountMappings();
             const rakutenId = await databaseService.getSetting('gmail_account_id_rakuten');
-            const vpassId = await databaseService.getSetting('gmail_account_id_vpass');
             const jcbId = await databaseService.getSetting('gmail_account_id_jcb');
-            const isEmailImportAccount = [rakutenId, vpassId, jcbId].filter(x => x !== null).includes(pendingCsvResult.accountId);
+            const isEmailImportAccount = [rakutenId, jcbId].filter(x => x !== null).includes(pendingCsvResult.accountId);
             const { transactions: txs } = csvImportService.mapCsvToTransactions(pendingCsvResult.rawData, pendingCsvResult.cardType, pendingCsvResult.accountId, mappings, existingTransactions, accountMappings, isEmailImportAccount);
             setIsMappingModalVisible(false);
             setPendingCsvResult(null);

@@ -19,12 +19,14 @@ class RakutenCardParser implements EmailParser {
   fromAddress = 'info@mail.rakuten-card.co.jp';
 
   parse(body: string, messageId: string): ParsedEmailTransaction[] {
+    const logger = useDeveloperStore.getState();
     const normalizedBody = body
       .replace(/<[^>]*>/g, ' ')
       .replace(/&nbsp;|&#160;/gi, ' ')
       .replace(/&yen;|&#165;/gi, '円');
 
-    if (/ご利用日\s*ご利用先\s*ご利用金額/.test(normalizedBody)) {
+    const hasFinalHeader = /ご利用日\s*ご利用先\s*ご利用金額/.test(normalizedBody);
+    if (hasFinalHeader) {
       const finalNoticePattern = /(\d{4}\/\d{2}\/\d{2})\s+([^\r\n\t]+?)\s+([\d,]+)\s*円/g;
       const finalNoticeTransactions: ParsedEmailTransaction[] = [];
       for (const match of normalizedBody.matchAll(finalNoticePattern)) {
@@ -35,6 +37,13 @@ class RakutenCardParser implements EmailParser {
           gmail_message_id: messageId,
           noticeType: 'final',
         });
+      }
+      if (finalNoticeTransactions.length === 0) {
+        const preview = normalizedBody.replace(/\s+/g, ' ').trim().slice(0, 600);
+        logger.addLog(
+          'error',
+          `[RakutenCardParser] 確定版ヘッダーは一致しましたが明細を抽出できませんでした (id=${messageId}, bodyLen=${body.length}): ${preview}`
+        );
       }
       return finalNoticeTransactions;
     }
@@ -67,27 +76,12 @@ class RakutenCardParser implements EmailParser {
         gmail_message_id: messageId,
       }];
     }
-    return [];
-  }
-}
 
-class VpassParser implements EmailParser {
-  name = '三井住友カード (Vpass)';
-  fromAddress = 'mail@vpass.ne.jp';
-
-  parse(body: string, messageId: string): ParsedEmailTransaction[] {
-    const amountMatch = body.match(/利用金額\s*([\d,]+)円/);
-    const dateMatch = body.match(/利用日\s*(\d{4}\/\d{2}\/\d{2})/);
-    const merchantMatch = body.match(/利用先\s*(.*)/);
-
-    if (amountMatch && dateMatch && merchantMatch) {
-      return [{
-        amount: -parseInt(amountMatch[1].replace(/,/g, '')),
-        date: new Date(dateMatch[1]).toISOString(),
-        payee: merchantMatch[1].trim(),
-        gmail_message_id: messageId,
-      }];
-    }
+    const preview = normalizedBody.replace(/\s+/g, ' ').trim().slice(0, 600);
+    logger.addLog(
+      'error',
+      `[RakutenCardParser] いずれのパターンにも一致しませんでした (id=${messageId}, hasFinalHeader=${hasFinalHeader}, amount=${!!amountMatch}, date=${!!dateMatch}, merchant=${!!merchantMatch}, bodyLen=${body.length}): ${preview}`
+    );
     return [];
   }
 }
@@ -185,7 +179,6 @@ class JPBankCardParser implements EmailParser {
 export const emailParserService = {
   parsers: [
     new RakutenCardParser(),
-    new VpassParser(),
     new JCBCardWParser(),
     new JPBankCardParser(),
   ] as EmailParser[],

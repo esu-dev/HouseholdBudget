@@ -109,8 +109,31 @@ export const emailImportService = {
       return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     };
 
+    // 読み込み開始日モード（auto: 口座の最終読み込み日時から自動, manual: ユーザーが指定した開始日）
+    const startMode = await databaseService.getSetting('gmail_import_start_mode');
+    const manualStartDateSetting = await databaseService.getSetting('gmail_import_start_date');
+
+    const formatGmailDate = (date: Date): string => {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+      return `${y}/${m}/${day}`;
+    };
+
+    const parseManualAfterDate = (value: string | null): string | null => {
+      if (!value) return null;
+      const d = new Date(value);
+      if (isNaN(d.getTime())) return null;
+      return formatGmailDate(d);
+    };
+
+    const manualAfterDate = startMode === 'manual' ? parseManualAfterDate(manualStartDateSetting) : null;
+
     // lastEmailImportedAt が設定されていれば「1日前」の日付を返し、未設定なら null（全期間検索）
     const getAfterDate = (accountId: string | null): string | null => {
+      if (manualAfterDate) {
+        return manualAfterDate;
+      }
       if (accountId) {
         const account = accounts.find(a => a.id === accountId);
         if (account?.lastEmailImportedAt) {
@@ -118,10 +141,7 @@ export const emailImportService = {
           // 取りこぼし防止のため1日余裕を持たせる
           const d = new Date(account.lastEmailImportedAt);
           d.setDate(d.getDate() - 1);
-          const y = d.getFullYear();
-          const m = String(d.getMonth() + 1).padStart(2, '0');
-          const day = String(d.getDate()).padStart(2, '0');
-          return `${y}/${m}/${day}`;
+          return formatGmailDate(d);
         }
       }
       // 未設定の場合は全期間検索（after: フィルタなし）
@@ -129,22 +149,20 @@ export const emailImportService = {
     };
 
     const rakutenAccountId = await databaseService.getSetting('gmail_account_id_rakuten');
-    const vpassAccountId = await databaseService.getSetting('gmail_account_id_vpass');
     const jcbAccountId = await databaseService.getSetting('gmail_account_id_jcb');
     const jpbankAccountId = await databaseService.getSetting('gmail_account_id_jpbank');
 
     const rakutenAfter = getAfterDate(rakutenAccountId);
-    const vpassAfter = getAfterDate(vpassAccountId);
     const jcbAfter = getAfterDate(jcbAccountId);
     const jpbankAfter = getAfterDate(jpbankAccountId);
 
-    logger.addLog('info', `Gmail検索範囲: 楽天=${rakutenAfter ?? '全期間'}, 三井住友=${vpassAfter ?? '全期間'}, JCB=${jcbAfter ?? '全期間'}, ゆうちょ=${jpbankAfter ?? '全期間'}`);
+    const modeLabel = manualAfterDate ? `手動 (${manualAfterDate})` : '自動';
+    logger.addLog('info', `Gmail検索範囲 [${modeLabel}]: 楽天=${rakutenAfter ?? '全期間'}, JCB=${jcbAfter ?? '全期間'}, ゆうちょ=${jpbankAfter ?? '全期間'}`);
 
     // クレジットカードごとに検索クエリを実行（after: フィルタは設定済みの場合のみ付与）
     const buildQuery = (base: string, after: string | null) => after ? `${base} after:${after}` : base;
     const queries = [
       buildQuery('from:info@mail.rakuten-card.co.jp subject:"カード利用のお知らせ"', rakutenAfter),
-      buildQuery('from:mail@vpass.ne.jp subject:"【三井住友カード】ご利用のお知らせ"', vpassAfter),
       buildQuery('from:mail@qa.jcb.co.jp subject:"JCBカード／ショッピングご利用のお知らせ"', jcbAfter),
       buildQuery('subject:"ご利用のお知らせ【ゆうちょ銀行】"', jpbankAfter),
     ];
@@ -190,8 +208,6 @@ export const emailImportService = {
                 let mappedId: string | null = null;
                 if (fullMsg.from.includes('rakuten-card')) {
                   mappedId = rakutenAccountId;
-                } else if (fullMsg.from.includes('vpass')) {
-                  mappedId = vpassAccountId;
                 } else if (fullMsg.from.includes('jcb.co.jp')) {
                   mappedId = jcbAccountId;
                 } else if (fullMsg.from.includes('jpbank') || fullMsg.body.includes('ゆうちょ銀行') || fullMsg.body.includes('ＪＰ  ＢＡＮＫ')) {
@@ -203,8 +219,6 @@ export const emailImportService = {
                 } else {
                   if (fullMsg.from.includes('rakuten-card')) {
                     accountId = accounts.find(a => a.name.includes('楽天'))?.id || 'card';
-                  } else if (fullMsg.from.includes('vpass')) {
-                    accountId = accounts.find(a => a.name.includes('三井住友'))?.id || 'card';
                   } else if (fullMsg.from.includes('jcb.co.jp')) {
                     accountId = accounts.find(a => a.name.includes('JCB'))?.id || 'card';
                   } else if (fullMsg.from.includes('jpbank') || fullMsg.body.includes('ゆうちょ銀行') || fullMsg.body.includes('ＪＰ  ＢＡＮＫ')) {
@@ -294,7 +308,6 @@ export const emailImportService = {
     const now = new Date().toISOString();
     const mappedAccounts = [
       await databaseService.getSetting('gmail_account_id_rakuten'),
-      await databaseService.getSetting('gmail_account_id_vpass'),
       await databaseService.getSetting('gmail_account_id_jcb'),
       await databaseService.getSetting('gmail_account_id_jpbank'),
     ].filter(id => id !== null) as string[];

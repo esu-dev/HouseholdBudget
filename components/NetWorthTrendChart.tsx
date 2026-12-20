@@ -1,7 +1,8 @@
-import { useFont } from '@shopify/react-native-skia';
+import { Circle, useFont } from '@shopify/react-native-skia';
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { Area, CartesianChart, Line, useChartPressState } from 'victory-native';
+import { runOnJS, useAnimatedReaction } from 'react-native-reanimated';
+import { Area, CartesianChart, ChartBounds, Line, useChartPressState } from 'victory-native';
 import { useAppColorScheme } from '../hooks/useAppColorScheme';
 import {
   AnalysisPeriod,
@@ -61,12 +62,46 @@ export const NetWorthTrendChart = ({
     granularity
   );
 
-  // 追加された Roboto フォントを読み込む
-  const font = useFont(require('../assets/fonts/Roboto.ttf'), 12);
-  const { state: chartPressState, isActive: isChartPressed } = useChartPressState({
+  // 日本語文字（月など）の文字化けを防ぐため NotoSansJP フォントを読み込む
+  const font = useFont(require('../assets/fonts/NotoSansJP.ttf'), 12);
+  const { state: chartPressState } = useChartPressState({
     x: '',
     y: { amount: 0 },
   });
+  const [selectedIndex, setSelectedIndex] = React.useState<number | null>(null);
+  const [chartBounds, setChartBounds] = React.useState<ChartBounds | null>(null);
+
+  // データや粒度が切り替わったら選択状態をリセット
+  React.useEffect(() => {
+    setSelectedIndex(null);
+  }, [period, granularity, targetDate, netWorthTrendData.length]);
+
+  // スライド（パン）中の選択インデックスを React state に同期（指を離しても固定される）
+  useAnimatedReaction(
+    () => chartPressState.matchedIndex.value,
+    (current, previous) => {
+      if (current >= 0 && current !== previous) {
+        runOnJS(setSelectedIndex)(current);
+      }
+    },
+    []
+  );
+
+  // ワンタップで最も近いデータポイントを選択・固定
+  const handleChartPress = React.useCallback(
+    (locationX: number) => {
+      if (!chartBounds || netWorthTrendData.length === 0) return;
+      const chartWidth = chartBounds.right - chartBounds.left;
+      if (chartWidth <= 0) return;
+
+      const clampedX = Math.max(chartBounds.left, Math.min(chartBounds.right, locationX));
+      const ratio = (clampedX - chartBounds.left) / chartWidth;
+      const rawIndex = Math.round(ratio * (netWorthTrendData.length - 1));
+      const nextIndex = Math.max(0, Math.min(netWorthTrendData.length - 1, rawIndex));
+      setSelectedIndex(nextIndex);
+    },
+    [chartBounds, netWorthTrendData.length]
+  );
 
   // データの統計情報を計算
   const stats = React.useMemo(() => {
@@ -125,8 +160,8 @@ export const NetWorthTrendChart = ({
 
   const formatAmount = (val: number) => `¥${val.toLocaleString()}`;
   const selectedPoint =
-    isChartPressed && chartPressState.matchedIndex.value >= 0
-      ? netWorthTrendData[chartPressState.matchedIndex.value]
+    selectedIndex !== null && selectedIndex >= 0 && selectedIndex < netWorthTrendData.length
+      ? netWorthTrendData[selectedIndex]
       : null;
 
   const granularityBadgeText = {
@@ -179,12 +214,25 @@ export const NetWorthTrendChart = ({
         )}
       </View>
 
-      <View style={{ height: 250, width: '100%' }}>
+      <View
+        style={{ height: 250, width: '100%' }}
+        onTouchEnd={e => {
+          handleChartPress(e.nativeEvent.locationX);
+        }}
+      >
         <CartesianChart
           data={netWorthTrendData}
           xKey="date"
           yKeys={['amount']}
           chartPressState={chartPressState}
+          chartPressConfig={{
+            pan: {
+              activateAfterLongPress: 0,
+              activeOffsetX: [-5, 5],
+              failOffsetY: [-12, 12],
+            },
+          }}
+          onChartBoundsChange={setChartBounds}
           domainPadding={{ right: 15 }}
           axisOptions={{
             font: font ?? undefined,
@@ -200,28 +248,60 @@ export const NetWorthTrendChart = ({
             },
           }}
         >
-          {({ points, chartBounds }) => (
-            <>
-              <Area
-                points={points.amount}
-                y0={chartBounds.bottom}
-                color="#10b98120"
-                animate={{ type: 'timing', duration: 700 }}
-              />
-              <Line
-                points={points.amount}
-                color="#10b981"
-                strokeWidth={3}
-                animate={{ type: 'timing', duration: 700 }}
-              />
-            </>
-          )}
+          {({ points, chartBounds }) => {
+            const activePoint =
+              selectedIndex !== null && points.amount[selectedIndex]
+                ? points.amount[selectedIndex]
+                : null;
+            return (
+              <>
+                <Area
+                  points={points.amount}
+                  y0={chartBounds.bottom}
+                  color="#10b98120"
+                  animate={{ type: 'timing', duration: 700 }}
+                />
+                <Line
+                  points={points.amount}
+                  color="#10b981"
+                  strokeWidth={3}
+                  animate={{ type: 'timing', duration: 700 }}
+                />
+                {activePoint && activePoint.y !== null && (
+                  <>
+                    <Circle
+                      cx={activePoint.x}
+                      cy={activePoint.y}
+                      r={6}
+                      color="#10b981"
+                    />
+                    <Circle
+                      cx={activePoint.x}
+                      cy={activePoint.y}
+                      r={3}
+                      color={isDark ? '#1e293b' : '#ffffff'}
+                    />
+                  </>
+                )}
+              </>
+            );
+          }}
         </CartesianChart>
       </View>
 
       {selectedPoint && (
         <View className="mt-3 px-4 py-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border border-emerald-100 dark:border-emerald-900/30">
-          <Text className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">選択した時点</Text>
+          <View className="flex-row justify-between items-center">
+            <Text className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
+              選択した時点（タップ・スライドで移動）
+            </Text>
+            <TouchableOpacity
+              onPress={() => setSelectedIndex(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text className="text-xs text-slate-400 font-bold">閉じる</Text>
+            </TouchableOpacity>
+          </View>
           <View className="flex-row justify-between items-center mt-1">
             <Text className="text-xs text-slate-600 dark:text-slate-300">{selectedPoint.date}</Text>
             <Text className="text-base font-bold text-emerald-700 dark:text-emerald-300">

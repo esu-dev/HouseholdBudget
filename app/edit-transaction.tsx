@@ -324,9 +324,8 @@ export default function EditTransactionScreen() {
       const accountMappings = await databaseService.getAllCsvAccountMappings();
 
       const rakutenId = await databaseService.getSetting('gmail_account_id_rakuten');
-      const vpassId = await databaseService.getSetting('gmail_account_id_vpass');
       const jcbId = await databaseService.getSetting('gmail_account_id_jcb');
-      const isEmailImportAccount = [rakutenId, vpassId, jcbId].filter(id => id !== null).includes(pendingCsvResult.accountId);
+      const isEmailImportAccount = [rakutenId, jcbId].filter(id => id !== null).includes(pendingCsvResult.accountId);
 
       const { transactions } = csvImportService.mapCsvToTransactions(
         pendingCsvResult.rawData,

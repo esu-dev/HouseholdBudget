@@ -18,9 +18,10 @@ if (!isExpoGo) {
         console.warn('GoogleSignin module could not be loaded', e);
     }
 }
-import { AlertCircle, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { AlertCircle, Calendar, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppColorScheme } from '../../hooks/useAppColorScheme';
 import { databaseService } from '../../services/database';
@@ -72,27 +73,60 @@ export default function GmailImportScreen() {
     const { accounts } = useTransactionStore();
     const [mappings, setMappings] = useState<Record<string, string>>({
         rakuten: '',
-        vpass: '',
         jcb: '',
         jpbank: '',
     });
-
-    useEffect(() => {
-        checkToken();
-        loadMappings();
-    }, []);
+    const [startDateMode, setStartDateMode] = useState<'auto' | 'manual'>('auto');
+    const [manualStartDate, setManualStartDate] = useState<Date>(() => {
+        const d = new Date();
+        d.setMonth(d.getMonth() - 1);
+        return d;
+    });
+    const [showStartDatePicker, setShowStartDatePicker] = useState(false);
 
     const loadMappings = async () => {
         const rakuten = await databaseService.getSetting('gmail_account_id_rakuten');
-        const vpass = await databaseService.getSetting('gmail_account_id_vpass');
         const jcb = await databaseService.getSetting('gmail_account_id_jcb');
         const jpbank = await databaseService.getSetting('gmail_account_id_jpbank');
         setMappings({
             rakuten: rakuten || '',
-            vpass: vpass || '',
             jcb: jcb || '',
             jpbank: jpbank || '',
         });
+
+        const savedMode = await databaseService.getSetting('gmail_import_start_mode');
+        setStartDateMode(savedMode === 'manual' ? 'manual' : 'auto');
+
+        const savedDate = await databaseService.getSetting('gmail_import_start_date');
+        if (savedDate) {
+            const parsed = new Date(savedDate);
+            if (!isNaN(parsed.getTime())) {
+                setManualStartDate(parsed);
+            }
+        }
+    };
+
+    const handleChangeStartDateMode = async (mode: 'auto' | 'manual') => {
+        setStartDateMode(mode);
+        await databaseService.updateSetting('gmail_import_start_mode', mode);
+        if (mode === 'manual') {
+            await databaseService.updateSetting('gmail_import_start_date', manualStartDate.toISOString());
+        }
+    };
+
+    const handleManualStartDateChange = async (event: DateTimePickerEvent, selectedDate?: Date) => {
+        if (Platform.OS !== 'ios') {
+            setShowStartDatePicker(false);
+        }
+        if (event.type === 'dismissed' || !selectedDate) {
+            return;
+        }
+        setManualStartDate(selectedDate);
+        await databaseService.updateSetting('gmail_import_start_date', selectedDate.toISOString());
+    };
+
+    const formatDisplayDate = (date: Date) => {
+        return `${date.getFullYear()}年${String(date.getMonth() + 1).padStart(2, '0')}月${String(date.getDate()).padStart(2, '0')}日`;
     };
 
     const updateMapping = async (key: string, accountId: string) => {
@@ -370,12 +404,101 @@ export default function GmailImportScreen() {
                 <View style={{ backgroundColor: colors.card, padding: 20, borderRadius: 24, marginBottom: 20 }}>
                     <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text, marginBottom: 16 }}>口座の紐付け設定</Text>
                     <MappingItem label="楽天カード" mappingKey="rakuten" title="楽天カードの設定" />
-                    <MappingItem label="三井住友カード (Vpass)" mappingKey="vpass" title="三井住友カードの設定" />
                     <MappingItem label="JCBカードW" mappingKey="jcb" title="JCBカードの設定" />
                     <MappingItem label="JP BANK カード" mappingKey="jpbank" title="JP BANK カードの設定" />
                     <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 12 }}>
                         ※設定しない場合は、口座名から自動的に判別を試みます。
                     </Text>
+                </View>
+
+                {/* Import Start Date */}
+                <View style={{ backgroundColor: colors.card, padding: 20, borderRadius: 24, marginBottom: 20 }}>
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text, marginBottom: 12 }}>読み込み開始日</Text>
+
+                    <View style={{ flexDirection: 'row', backgroundColor: colors.background, borderRadius: 12, padding: 4, marginBottom: 12 }}>
+                        <TouchableOpacity
+                            onPress={() => handleChangeStartDateMode('auto')}
+                            style={{
+                                flex: 1,
+                                paddingVertical: 10,
+                                borderRadius: 8,
+                                alignItems: 'center',
+                                backgroundColor: startDateMode === 'auto' ? colors.indigo : 'transparent',
+                            }}
+                        >
+                            <Text style={{ fontSize: 14, fontWeight: 'bold', color: startDateMode === 'auto' ? 'white' : colors.textMuted }}>
+                                自動（前回から）
+                            </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            onPress={() => handleChangeStartDateMode('manual')}
+                            style={{
+                                flex: 1,
+                                paddingVertical: 10,
+                                borderRadius: 8,
+                                alignItems: 'center',
+                                backgroundColor: startDateMode === 'manual' ? colors.indigo : 'transparent',
+                            }}
+                        >
+                            <Text style={{ fontSize: 14, fontWeight: 'bold', color: startDateMode === 'manual' ? 'white' : colors.textMuted }}>
+                                手動で指定
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    {startDateMode === 'auto' ? (
+                        <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 18 }}>
+                            口座ごとの最終読み込み日時の1日前から自動的に取得します（未読み込みの口座は全期間）。
+                        </Text>
+                    ) : (
+                        <View>
+                            <TouchableOpacity
+                                onPress={() => setShowStartDatePicker(prev => !prev)}
+                                style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    paddingVertical: 12,
+                                    paddingHorizontal: 14,
+                                    borderRadius: 12,
+                                    borderWidth: 1,
+                                    borderColor: colors.border,
+                                    backgroundColor: colors.background,
+                                }}
+                            >
+                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                    <Calendar size={18} color={colors.indigo} style={{ marginRight: 8 }} />
+                                    <Text style={{ color: colors.text, fontSize: 15, fontWeight: 'bold' }}>
+                                        {formatDisplayDate(manualStartDate)}
+                                    </Text>
+                                </View>
+                                <Text style={{ color: colors.indigo, fontSize: 13 }}>変更</Text>
+                            </TouchableOpacity>
+                            <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 8, lineHeight: 18 }}>
+                                指定した日付以降のメールを検索します（既に取り込み済みの取引は重複スキップされます）。
+                            </Text>
+
+                            {showStartDatePicker && (
+                                <View style={{ marginTop: 8 }}>
+                                    <DateTimePicker
+                                        value={manualStartDate}
+                                        mode="date"
+                                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                        maximumDate={new Date()}
+                                        onChange={handleManualStartDateChange}
+                                    />
+                                    {Platform.OS === 'ios' && (
+                                        <TouchableOpacity
+                                            onPress={() => setShowStartDatePicker(false)}
+                                            style={{ alignItems: 'center', paddingVertical: 8 }}
+                                        >
+                                            <Text style={{ color: colors.indigo, fontWeight: 'bold', fontSize: 14 }}>完了</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
+                            )}
+                        </View>
+                    )}
                 </View>
 
                 <View style={{ backgroundColor: colors.card, padding: 24, borderRadius: 32, marginBottom: 24 }}>
@@ -530,7 +653,6 @@ export default function GmailImportScreen() {
                     <Text style={{ fontSize: 14, fontWeight: 'bold', color: colors.text, marginBottom: 8 }}>現在の対応カード</Text>
                     <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 18 }}>
                         • 楽天カード (利用通知メール){'\n'}
-                        • 三井住友カード (ご利用のお知らせ){'\n'}
                         • JCBカードW (ショッピングご利用のお知らせ){'\n'}
                         • JP BANK カード (ご利用のお知らせ【ゆうちょ銀行】){'\n\n'}
                         ※メールの形式が変更された場合、正しく解析できないことがあります。
@@ -568,7 +690,7 @@ export default function GmailImportScreen() {
                                                 <Text style={{ fontSize: 10, color: '#666' }}>
                                                     {new Date(log.timestamp).toLocaleTimeString()} [{log.level.toUpperCase()}]
                                                 </Text>
-                                                <Text style={{
+                                                <Text selectable style={{
                                                     fontSize: 12,
                                                     color: log.level === 'error' ? '#ff4d4f' :
                                                         log.level === 'warn' ? '#faad14' :
