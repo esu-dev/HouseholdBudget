@@ -1,16 +1,5 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Stack, useRouter } from 'expo-router';
-import { AlertCircle, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
-import { default as React, default as React, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAppColorScheme } from '../../hooks/useAppColorScheme';
-import { creditCardPaymentService } from '../../services/creditCardPaymentService';
-import { databaseService } from '../../services/database';
-import { emailImportService, RakutenReplacementCandidate } from '../../services/emailImportService';
-import { gmailService } from '../../services/gmailService';
-import { useDeveloperStore } from '../../store/useDeveloperStore';
-import { useTransactionStore } from '../../store/useTransactionStore';
 
 // Expo Goで実行されているかどうかを判別
 const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
@@ -29,6 +18,17 @@ if (!isExpoGo) {
         console.warn('GoogleSignin module could not be loaded', e);
     }
 }
+import { AlertCircle, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppColorScheme } from '../../hooks/useAppColorScheme';
+import { databaseService } from '../../services/database';
+import { creditCardPaymentService } from '../../services/creditCardPaymentService';
+import { emailImportService, RakutenReplacementCandidate } from '../../services/emailImportService';
+import { gmailService } from '../../services/gmailService';
+import { useTransactionStore } from '../../store/useTransactionStore';
+import { useDeveloperStore } from '../../store/useDeveloperStore';
 
 
 // TODO: 本番環境では正しいクライアントIDを設定してください
@@ -76,8 +76,6 @@ export default function GmailImportScreen() {
         jcb: '',
         jpbank: '',
     });
-    const [dateMode, setDateMode] = useState<'auto' | 'manual'>('auto');
-    const [manualDate, setManualDate] = useState('');
 
     useEffect(() => {
         checkToken();
@@ -89,26 +87,12 @@ export default function GmailImportScreen() {
         const vpass = await databaseService.getSetting('gmail_account_id_vpass');
         const jcb = await databaseService.getSetting('gmail_account_id_jcb');
         const jpbank = await databaseService.getSetting('gmail_account_id_jpbank');
-        const savedDateMode = await databaseService.getSetting('gmail_import_date_mode');
-        const savedManualDate = await databaseService.getSetting('gmail_import_manual_date');
         setMappings({
             rakuten: rakuten || '',
             vpass: vpass || '',
             jcb: jcb || '',
             jpbank: jpbank || '',
         });
-        setDateMode(savedDateMode === 'manual' ? 'manual' : 'auto');
-        setManualDate(savedManualDate || '');
-    };
-
-    const updateDateMode = async (mode: 'auto' | 'manual') => {
-        setDateMode(mode);
-        await databaseService.updateSetting('gmail_import_date_mode', mode);
-    };
-
-    const updateManualDate = async (value: string) => {
-        setManualDate(value);
-        await databaseService.updateSetting('gmail_import_manual_date', value.trim());
     };
 
     const updateMapping = async (key: string, accountId: string) => {
@@ -167,7 +151,7 @@ export default function GmailImportScreen() {
             await GoogleSignin.hasPlayServices();
             const userInfo = await GoogleSignin.signIn();
             const tokens = await GoogleSignin.getTokens();
-
+            
             if (tokens.accessToken) {
                 setToken(tokens.accessToken);
                 gmailService.saveToken(tokens.accessToken);
@@ -284,7 +268,7 @@ export default function GmailImportScreen() {
             if (!isExpoGo && GoogleSignin) {
                 await GoogleSignin.signOut();
             }
-        } catch (e) { }
+        } catch (e) {}
         await gmailService.removeToken();
         setToken(null);
         setImportResult(null);
@@ -297,7 +281,7 @@ export default function GmailImportScreen() {
             <Modal
                 visible={isReplacementModalVisible}
                 animationType="slide"
-                onRequestClose={() => { }}
+                onRequestClose={() => {}}
             >
                 <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
                     <View style={{ paddingHorizontal: 20, paddingVertical: 16, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
@@ -386,76 +370,12 @@ export default function GmailImportScreen() {
                 <View style={{ backgroundColor: colors.card, padding: 20, borderRadius: 24, marginBottom: 20 }}>
                     <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text, marginBottom: 16 }}>口座の紐付け設定</Text>
                     <MappingItem label="楽天カード" mappingKey="rakuten" title="楽天カードの設定" />
+                    <MappingItem label="三井住友カード (Vpass)" mappingKey="vpass" title="三井住友カードの設定" />
                     <MappingItem label="JCBカードW" mappingKey="jcb" title="JCBカードの設定" />
                     <MappingItem label="JP BANK カード" mappingKey="jpbank" title="JP BANK カードの設定" />
                     <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 12 }}>
                         ※設定しない場合は、口座名から自動的に判別を試みます。
                     </Text>
-                </View>
-
-                {/* Import Start Date */}
-                <View style={{ backgroundColor: colors.card, padding: 20, borderRadius: 24, marginBottom: 20 }}>
-                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.text, marginBottom: 12 }}>読み込み開始日</Text>
-                    <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-                        <TouchableOpacity
-                            onPress={() => updateDateMode('auto')}
-                            style={{
-                                flex: 1,
-                                paddingVertical: 10,
-                                borderRadius: 12,
-                                alignItems: 'center',
-                                backgroundColor: dateMode === 'auto' ? colors.indigo : (isDark ? '#334155' : '#f1f5f9'),
-                            }}
-                        >
-                            <Text style={{ fontSize: 14, fontWeight: 'bold', color: dateMode === 'auto' ? 'white' : colors.text }}>
-                                自動
-                            </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            onPress={() => updateDateMode('manual')}
-                            style={{
-                                flex: 1,
-                                paddingVertical: 10,
-                                borderRadius: 12,
-                                alignItems: 'center',
-                                backgroundColor: dateMode === 'manual' ? colors.indigo : (isDark ? '#334155' : '#f1f5f9'),
-                            }}
-                        >
-                            <Text style={{ fontSize: 14, fontWeight: 'bold', color: dateMode === 'manual' ? 'white' : colors.text }}>
-                                手動
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    {dateMode === 'auto' ? (
-                        <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 18 }}>
-                            前回の読み込み成功日時（1日前）から自動で取得します。解析エラーが発生した場合は日時を更新しません。
-                        </Text>
-                    ) : (
-                        <View>
-                            <TextInput
-                                value={manualDate}
-                                onChangeText={updateManualDate}
-                                placeholder="YYYY/MM/DD（空欄で全期間）"
-                                placeholderTextColor={colors.textMuted}
-                                keyboardType="numbers-and-punctuation"
-                                autoCapitalize="none"
-                                style={{
-                                    backgroundColor: isDark ? '#0f172a' : '#f8fafc',
-                                    color: colors.text,
-                                    borderWidth: 1,
-                                    borderColor: colors.border,
-                                    borderRadius: 12,
-                                    paddingHorizontal: 14,
-                                    paddingVertical: 10,
-                                    fontSize: 15,
-                                }}
-                            />
-                            <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 8, lineHeight: 18 }}>
-                                指定した日付以降のメールを検索します（例: 2026/12/01）。空欄または形式が不正な場合は全期間を検索します。
-                            </Text>
-                        </View>
-                    )}
                 </View>
 
                 <View style={{ backgroundColor: colors.card, padding: 24, borderRadius: 32, marginBottom: 24 }}>
@@ -610,6 +530,7 @@ export default function GmailImportScreen() {
                     <Text style={{ fontSize: 14, fontWeight: 'bold', color: colors.text, marginBottom: 8 }}>現在の対応カード</Text>
                     <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 18 }}>
                         • 楽天カード (利用通知メール){'\n'}
+                        • 三井住友カード (ご利用のお知らせ){'\n'}
                         • JCBカードW (ショッピングご利用のお知らせ){'\n'}
                         • JP BANK カード (ご利用のお知らせ【ゆうちょ銀行】){'\n\n'}
                         ※メールの形式が変更された場合、正しく解析できないことがあります。

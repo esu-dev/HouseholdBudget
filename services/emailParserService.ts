@@ -60,25 +60,13 @@ class RakutenCardParser implements EmailParser {
     const merchantMatch = normalizedBody.match(/利用先：\s*(.*)/);
 
     if (amountMatch && dateMatch && merchantMatch) {
-      try {
-        return [{
-          amount: -parseInt(amountMatch[1].replace(/,/g, '')),
-          date: new Date(dateMatch[1]).toISOString(),
-          payee: merchantMatch[1].trim(),
-          gmail_message_id: messageId,
-        }];
-      } catch (e) {
-        logger.addLog('error', `Rakuten parse error (${messageId}): ${e}`);
-        return [];
-      }
+      return [{
+        amount: -parseInt(amountMatch[1].replace(/,/g, '')),
+        date: new Date(dateMatch[1]).toISOString(),
+        payee: merchantMatch[1].trim(),
+        gmail_message_id: messageId,
+      }];
     }
-
-    logger.addLog(
-      'warn',
-      `Rakuten parse failed (${messageId}): amount=${Boolean(amountMatch)}, date=${Boolean(dateMatch)}, merchant=${Boolean(merchantMatch)}`
-    );
-    const preview = body.replace(/\r\n/g, '\n').slice(0, 500);
-    logger.addLog('debug', `Rakuten body preview (${messageId}):\n${preview}`);
     return [];
   }
 }
@@ -115,7 +103,7 @@ class JCBCardWParser implements EmailParser {
     // 複数件ある場合のパターンのチェック (◆ご利用１, ◆ご利用２...)
     const multiPattern = /◆ご利用[0-9１-９]+[\s\S]*?【ご利用先】\s*(.*)/g;
     const multiMatches = body.matchAll(multiPattern);
-
+    
     let matchFound = false;
     for (const match of multiMatches) {
       matchFound = true;
@@ -130,7 +118,7 @@ class JCBCardWParser implements EmailParser {
           const amount = -parseInt(amountMatch[1].replace(/,/g, '').trim());
           const dateStr = dateMatch[1].replace(/\//g, '-');
           const date = new Date(dateStr).toISOString();
-
+          
           transactions.push({
             amount,
             date,
@@ -154,7 +142,7 @@ class JCBCardWParser implements EmailParser {
           const amount = -parseInt(amountMatch[1].replace(/,/g, '').trim());
           const dateStr = dateMatch[1].replace(/\//g, '-');
           const date = new Date(dateStr).toISOString();
-
+          
           transactions.push({
             amount,
             date,

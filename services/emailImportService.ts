@@ -61,8 +61,8 @@ export const emailImportService = {
 
       for (let i = 0; i < parsedTransactions.length; i++) {
         const parsed = parsedTransactions[i];
-        logger.addLog('info', `Adding transaction ${i + 1}/${parsedTransactions.length}: ${parsed.payee}`);
-
+        logger.addLog('info', `Adding transaction ${i+1}/${parsedTransactions.length}: ${parsed.payee}`);
+        
         let accountId = 'card';
         const accounts = store.accounts;
         const mappedId = await databaseService.getSetting('gmail_account_id_jcb');
@@ -86,7 +86,7 @@ export const emailImportService = {
         });
         results.imported++;
       }
-
+      
       const accountId = await databaseService.getSetting('gmail_account_id_jcb') || 'card';
       await databaseService.updateLastEmailImportedAt(accountId, new Date().toISOString());
       logger.addLog('info', 'Mock transactions added successfully');
@@ -109,20 +109,8 @@ export const emailImportService = {
       return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     };
 
-    const dateMode = (await databaseService.getSetting('gmail_import_date_mode')) || 'auto';
-    const manualDateRaw = await databaseService.getSetting('gmail_import_manual_date');
-    const normalizedManualDate = manualDateRaw
-      ? manualDateRaw.trim().replace(/-/g, '/')
-      : null;
-    const isValidManualDate = Boolean(
-      normalizedManualDate && /^\d{4}\/\d{2}\/\d{2}$/.test(normalizedManualDate)
-    );
-
     // lastEmailImportedAt が設定されていれば「1日前」の日付を返し、未設定なら null（全期間検索）
     const getAfterDate = (accountId: string | null): string | null => {
-      if (dateMode === 'manual') {
-        return isValidManualDate ? normalizedManualDate : null;
-      }
       if (accountId) {
         const account = accounts.find(a => a.id === accountId);
         if (account?.lastEmailImportedAt) {
@@ -150,7 +138,7 @@ export const emailImportService = {
     const jcbAfter = getAfterDate(jcbAccountId);
     const jpbankAfter = getAfterDate(jpbankAccountId);
 
-    logger.addLog('info', `Gmail検索範囲 (${dateMode === 'manual' ? '手動' : '自動'}): 楽天=${rakutenAfter ?? '全期間'}, 三井住友=${vpassAfter ?? '全期間'}, JCB=${jcbAfter ?? '全期間'}, ゆうちょ=${jpbankAfter ?? '全期間'}`);
+    logger.addLog('info', `Gmail検索範囲: 楽天=${rakutenAfter ?? '全期間'}, 三井住友=${vpassAfter ?? '全期間'}, JCB=${jcbAfter ?? '全期間'}, ゆうちょ=${jpbankAfter ?? '全期間'}`);
 
     // クレジットカードごとに検索クエリを実行（after: フィルタは設定済みの場合のみ付与）
     const buildQuery = (base: string, after: string | null) => after ? `${base} after:${after}` : base;
@@ -181,12 +169,12 @@ export const emailImportService = {
 
             if (parsedTransactions.length > 0) {
               results.total += parsedTransactions.length;
-
+              
               for (let i = 0; i < parsedTransactions.length; i++) {
                 const parsed = parsedTransactions[i];
                 // 1件のみの場合は従来のハッシュ、複数件の場合はインデックス付き
                 const currentHash = parsedTransactions.length > 1 ? `${fullMsg.id}_${i}` : fullMsg.id;
-
+                
                 // 重複チェック
                 const exists = await databaseService.isImportHashExists(currentHash);
                 if (exists) {
@@ -196,7 +184,7 @@ export const emailImportService = {
                 }
 
                 logger.addLog('info', `Parsed transaction: ${parsed.payee}, ${parsed.amount}円`);
-
+                
                 let accountId = 'card';
 
                 let mappedId: string | null = null;
@@ -302,30 +290,26 @@ export const emailImportService = {
       }
     }
 
-    // 解析失敗がなかった場合のみ最終読み込み日時を更新（失敗したメールを次回再取得できるようにする）
-    if (results.failed === 0) {
-      const now = new Date().toISOString();
-      const mappedAccounts = [
-        await databaseService.getSetting('gmail_account_id_rakuten'),
-        await databaseService.getSetting('gmail_account_id_vpass'),
-        await databaseService.getSetting('gmail_account_id_jcb'),
-        await databaseService.getSetting('gmail_account_id_jpbank'),
-      ].filter(id => id !== null) as string[];
+    // 実行されたアカウント（マッピングされているものすべて）の最終読み込み日時を更新
+    const now = new Date().toISOString();
+    const mappedAccounts = [
+      await databaseService.getSetting('gmail_account_id_rakuten'),
+      await databaseService.getSetting('gmail_account_id_vpass'),
+      await databaseService.getSetting('gmail_account_id_jcb'),
+      await databaseService.getSetting('gmail_account_id_jpbank'),
+    ].filter(id => id !== null) as string[];
 
-      // 実際に取引があったアカウントも追加（マッピングがない場合のフォールバック等）
-      for (const id of affectedAccountIds) {
-        if (!mappedAccounts.includes(id)) {
-          mappedAccounts.push(id);
-        }
+    // 実際に取引があったアカウントも追加（マッピングがない場合のフォールバック等）
+    for (const id of affectedAccountIds) {
+      if (!mappedAccounts.includes(id)) {
+        mappedAccounts.push(id);
       }
+    }
 
-      for (const accountId of mappedAccounts) {
-        if (!pendingReplacementAccountIds.has(accountId)) {
-          await databaseService.updateLastEmailImportedAt(accountId, now);
-        }
+    for (const accountId of mappedAccounts) {
+      if (!pendingReplacementAccountIds.has(accountId)) {
+        await databaseService.updateLastEmailImportedAt(accountId, now);
       }
-    } else {
-      logger.addLog('warn', `Skipped updating lastEmailImportedAt because ${results.failed} message(s) failed to parse.`);
     }
 
     logger.addLog('info', `Import process finished. Results: ${JSON.stringify(results)}`);
