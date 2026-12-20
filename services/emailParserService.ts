@@ -5,6 +5,7 @@ export interface ParsedEmailTransaction {
   date: string;
   payee: string;
   gmail_message_id: string;
+  noticeType?: 'quick' | 'final';
 }
 
 export interface EmailParser {
@@ -18,10 +19,45 @@ class RakutenCardParser implements EmailParser {
   fromAddress = 'info@mail.rakuten-card.co.jp';
 
   parse(body: string, messageId: string): ParsedEmailTransaction[] {
-    const logger = useDeveloperStore.getState();
-    const amountMatch = body.match(/利用金額：\s*([\d,]+)\s*円/);
-    const dateMatch = body.match(/利用日：\s*(\d{4}\/\d{2}\/\d{2})/);
-    const merchantMatch = body.match(/利用先：\s*(.*)/);
+    const normalizedBody = body
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;|&#160;/gi, ' ')
+      .replace(/&yen;|&#165;/gi, '円');
+
+    if (/ご利用日\s*ご利用先\s*ご利用金額/.test(normalizedBody)) {
+      const finalNoticePattern = /(\d{4}\/\d{2}\/\d{2})\s+([^\r\n\t]+?)\s+([\d,]+)\s*円/g;
+      const finalNoticeTransactions: ParsedEmailTransaction[] = [];
+      for (const match of normalizedBody.matchAll(finalNoticePattern)) {
+        finalNoticeTransactions.push({
+          amount: -parseInt(match[3].replace(/,/g, ''), 10),
+          date: new Date(match[1]).toISOString(),
+          payee: match[2].trim(),
+          gmail_message_id: messageId,
+          noticeType: 'final',
+        });
+      }
+      return finalNoticeTransactions;
+    }
+
+    const quickNoticePattern = /(\d{4}\/\d{2}\/\d{2})\s*本人\s*([\d,]+)\s*円/g;
+    const quickNoticeTransactions: ParsedEmailTransaction[] = [];
+    for (const match of normalizedBody.matchAll(quickNoticePattern)) {
+      quickNoticeTransactions.push({
+        amount: -parseInt(match[2].replace(/,/g, ''), 10),
+        date: new Date(match[1]).toISOString(),
+        payee: '楽天カード利用',
+        gmail_message_id: messageId,
+        noticeType: 'quick',
+      });
+    }
+
+    if (quickNoticeTransactions.length > 0) {
+      return quickNoticeTransactions;
+    }
+
+    const amountMatch = normalizedBody.match(/利用金額：\s*([\d,]+)\s*円/);
+    const dateMatch = normalizedBody.match(/利用日：\s*(\d{4}\/\d{2}\/\d{2})/);
+    const merchantMatch = normalizedBody.match(/利用先：\s*(.*)/);
 
     if (amountMatch && dateMatch && merchantMatch) {
       try {
@@ -79,7 +115,7 @@ class JCBCardWParser implements EmailParser {
     // 複数件ある場合のパターンのチェック (◆ご利用１, ◆ご利用２...)
     const multiPattern = /◆ご利用[0-9１-９]+[\s\S]*?【ご利用先】\s*(.*)/g;
     const multiMatches = body.matchAll(multiPattern);
-    
+
     let matchFound = false;
     for (const match of multiMatches) {
       matchFound = true;
@@ -94,7 +130,7 @@ class JCBCardWParser implements EmailParser {
           const amount = -parseInt(amountMatch[1].replace(/,/g, '').trim());
           const dateStr = dateMatch[1].replace(/\//g, '-');
           const date = new Date(dateStr).toISOString();
-          
+
           transactions.push({
             amount,
             date,
@@ -118,7 +154,7 @@ class JCBCardWParser implements EmailParser {
           const amount = -parseInt(amountMatch[1].replace(/,/g, '').trim());
           const dateStr = dateMatch[1].replace(/\//g, '-');
           const date = new Date(dateStr).toISOString();
-          
+
           transactions.push({
             amount,
             date,

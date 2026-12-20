@@ -45,8 +45,15 @@ export const useWishlistStore = create<WishlistState>((set, get) => ({
 
   updateItem: async (input: UpdateWishlistInput) => {
     try {
-      await databaseService.updateWishlistItem(input);
+      const affectedAccountIds = await databaseService.updateWishlistItem(input);
       await get().fetchWishlist();
+
+      if (affectedAccountIds.length > 0) {
+        await useTransactionStore.getState().fetchData();
+        for (const accountId of affectedAccountIds) {
+          await creditCardPaymentService.updateTransferForDate(accountId);
+        }
+      }
     } catch (e: any) {
       set({ error: e.message || 'Failed to update wishlist item' });
       throw e;

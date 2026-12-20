@@ -1,5 +1,16 @@
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Stack, useRouter } from 'expo-router';
+import { AlertCircle, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
+import { default as React, default as React, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppColorScheme } from '../../hooks/useAppColorScheme';
+import { creditCardPaymentService } from '../../services/creditCardPaymentService';
+import { databaseService } from '../../services/database';
+import { emailImportService, RakutenReplacementCandidate } from '../../services/emailImportService';
+import { gmailService } from '../../services/gmailService';
+import { useDeveloperStore } from '../../store/useDeveloperStore';
+import { useTransactionStore } from '../../store/useTransactionStore';
 
 // Expo Goで実行されているかどうかを判別
 const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
@@ -18,16 +29,6 @@ if (!isExpoGo) {
         console.warn('GoogleSignin module could not be loaded', e);
     }
 }
-import { AlertCircle, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAppColorScheme } from '../../hooks/useAppColorScheme';
-import { databaseService } from '../../services/database';
-import { emailImportService } from '../../services/emailImportService';
-import { gmailService } from '../../services/gmailService';
-import { useTransactionStore } from '../../store/useTransactionStore';
-import { useDeveloperStore } from '../../store/useDeveloperStore';
 
 
 // TODO: 本番環境では正しいクライアントIDを設定してください
@@ -42,6 +43,8 @@ export default function GmailImportScreen() {
     const [isLoading, setIsLoading] = useState(false);
     const [token, setToken] = useState<string | null>(null);
     const [importResult, setImportResult] = useState<any>(null);
+    const [replacementCandidates, setReplacementCandidates] = useState<RakutenReplacementCandidate[]>([]);
+    const [isReplacementModalVisible, setIsReplacementModalVisible] = useState(false);
     const { isDeveloperMode, logs, clearLogs } = useDeveloperStore();
     const [showLogs, setShowLogs] = useState(false);
 
@@ -164,7 +167,7 @@ export default function GmailImportScreen() {
             await GoogleSignin.hasPlayServices();
             const userInfo = await GoogleSignin.signIn();
             const tokens = await GoogleSignin.getTokens();
-            
+
             if (tokens.accessToken) {
                 setToken(tokens.accessToken);
                 gmailService.saveToken(tokens.accessToken);
@@ -196,6 +199,8 @@ export default function GmailImportScreen() {
         try {
             const result = await emailImportService.importFromGmail(token);
             setImportResult(result);
+            setReplacementCandidates(result.replacementCandidates);
+            setIsReplacementModalVisible(result.replacementCandidates.length > 0);
             const { fetchData } = useTransactionStore.getState();
             await fetchData();
         } catch (e: any) {
@@ -210,12 +215,76 @@ export default function GmailImportScreen() {
         }
     };
 
+    const handleSaveReplacementChoices = async () => {
+        const selectedIds = replacementCandidates
+            .filter(candidate => candidate.resolution === 'replace')
+            .map(candidate => candidate.selectedTransactionId);
+        if (new Set(selectedIds).size !== selectedIds.length) {
+            Alert.alert('選択エラー', '同じ取引を複数回置換することはできません。置換先を選び直してください。');
+            return;
+        }
+
+        setIsLoading(true);
+        try {
+            let imported = 0;
+            let replaced = 0;
+            const affectedAccountIds = new Set<string>();
+
+            for (const candidate of replacementCandidates) {
+                if (candidate.resolution === 'new') {
+                    await databaseService.addTransaction(candidate.transaction);
+                    imported++;
+                } else {
+                    const existingTransaction = candidate.options.find(
+                        transaction => transaction.id === candidate.selectedTransactionId
+                    );
+                    if (!existingTransaction) {
+                        throw new Error(`Selected replacement transaction not found: ${candidate.selectedTransactionId}`);
+                    }
+                    await databaseService.updateTransaction({
+                        ...existingTransaction,
+                        amount: candidate.transaction.amount,
+                        category_id: candidate.noticeType === 'final' && existingTransaction.payee === '楽天カード利用'
+                            ? candidate.transaction.category_id
+                            : existingTransaction.category_id,
+                        date: candidate.transaction.date,
+                        payee: candidate.transaction.payee,
+                        import_hash: candidate.importHash,
+                    });
+                    replaced++;
+                }
+                affectedAccountIds.add(candidate.accountId);
+            }
+
+            for (const accountId of affectedAccountIds) {
+                await databaseService.updateLastEmailImportedAt(accountId, new Date().toISOString());
+                await creditCardPaymentService.updateTransferForDate(accountId);
+            }
+
+            await useTransactionStore.getState().fetchData();
+            setImportResult((current: any) => ({
+                ...current,
+                imported: current.imported + imported,
+                replaced: current.replaced + replaced,
+                replacementCandidates: [],
+            }));
+            setReplacementCandidates([]);
+            setIsReplacementModalVisible(false);
+            Alert.alert('完了', `メールの取込が完了しました。\n(新規追加: ${imported}件、置換更新: ${replaced}件)`);
+        } catch (error) {
+            console.error('Failed to apply Rakuten email replacement choices:', error);
+            Alert.alert('エラー', '選択した取引の反映に失敗しました。内容を確認して再度お試しください。');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     const handleLogout = async () => {
         try {
             if (!isExpoGo && GoogleSignin) {
                 await GoogleSignin.signOut();
             }
-        } catch (e) {}
+        } catch (e) { }
         await gmailService.removeToken();
         setToken(null);
         setImportResult(null);
@@ -224,6 +293,79 @@ export default function GmailImportScreen() {
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
             <Stack.Screen options={{ headerShown: false }} />
+
+            <Modal
+                visible={isReplacementModalVisible}
+                animationType="slide"
+                onRequestClose={() => { }}
+            >
+                <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+                    <View style={{ paddingHorizontal: 20, paddingVertical: 16, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                        <Text style={{ fontSize: 20, fontWeight: 'bold', color: colors.text }}>置換する取引を選択</Text>
+                        <Text style={{ fontSize: 13, color: colors.textMuted, marginTop: 6 }}>
+                            メールの取引ごとに、手入力取引や速報版の置換先、または新規追加を選んでください。
+                        </Text>
+                    </View>
+                    <ScrollView style={{ flex: 1, padding: 16 }}>
+                        {replacementCandidates.map((candidate, index) => (
+                            <View key={candidate.id} style={{ backgroundColor: colors.card, borderRadius: 16, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: colors.border }}>
+                                <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.textMuted, marginBottom: 8 }}>
+                                    メールの取引 {index + 1}
+                                </Text>
+                                <Text style={{ fontSize: 15, fontWeight: 'bold', color: colors.text }}>
+                                    {new Date(candidate.transaction.date).toLocaleDateString('ja-JP')}　{candidate.transaction.payee}
+                                </Text>
+                                <Text style={{ fontSize: 15, fontWeight: 'bold', color: colors.text, marginTop: 3, marginBottom: 14 }}>
+                                    ¥{Math.abs(candidate.transaction.amount).toLocaleString()}
+                                </Text>
+
+                                <TouchableOpacity
+                                    onPress={() => setReplacementCandidates(previous => previous.map(item =>
+                                        item.id === candidate.id ? { ...item, resolution: 'new' } : item
+                                    ))}
+                                    style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: candidate.resolution === 'new' ? colors.indigo : colors.border, backgroundColor: candidate.resolution === 'new' ? colors.indigo + '20' : colors.background, marginBottom: 10 }}
+                                >
+                                    <Text style={{ color: candidate.resolution === 'new' ? colors.indigo : colors.textMuted, fontWeight: 'bold', textAlign: 'center' }}>
+                                        新規追加する
+                                    </Text>
+                                </TouchableOpacity>
+
+                                <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.textMuted, marginBottom: 8 }}>
+                                    置換する既存取引
+                                </Text>
+                                {candidate.options.map(transaction => {
+                                    const isSelected = candidate.resolution === 'replace' && candidate.selectedTransactionId === transaction.id;
+                                    return (
+                                        <TouchableOpacity
+                                            key={transaction.id}
+                                            onPress={() => setReplacementCandidates(previous => previous.map(item =>
+                                                item.id === candidate.id
+                                                    ? { ...item, selectedTransactionId: transaction.id, resolution: 'replace' }
+                                                    : item
+                                            ))}
+                                            style={{ padding: 12, borderRadius: 10, borderWidth: 1, borderColor: isSelected ? colors.indigo : colors.border, backgroundColor: isSelected ? colors.indigo + '20' : colors.background, marginBottom: 8 }}
+                                        >
+                                            <Text style={{ color: isSelected ? colors.indigo : colors.text, fontWeight: 'bold' }}>
+                                                {new Date(transaction.date).toLocaleDateString('ja-JP')}　{transaction.payee === '楽天カード利用' ? '速報版メール' : transaction.payee || '店名未設定'}
+                                            </Text>
+                                            <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 3 }}>
+                                                ¥{Math.abs(transaction.amount).toLocaleString()}{isSelected ? '　選択中' : ''}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
+                        ))}
+                    </ScrollView>
+                    <TouchableOpacity
+                        disabled={isLoading}
+                        onPress={handleSaveReplacementChoices}
+                        style={{ backgroundColor: colors.indigo, padding: 16, borderRadius: 14, alignItems: 'center', margin: 16 }}
+                    >
+                        {isLoading ? <ActivityIndicator color="white" /> : <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>選択した内容で取り込む</Text>}
+                    </TouchableOpacity>
+                </SafeAreaView>
+            </Modal>
 
             {/* Header */}
             <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: colors.card }}>
@@ -427,6 +569,16 @@ export default function GmailImportScreen() {
                                 </View>
                                 <Text style={{ fontSize: 18, fontWeight: 'bold', color: colors.textMuted }}>{importResult.skipped} 件</Text>
                             </View>
+
+                            {importResult.replaced > 0 && (
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                        <CheckCircle2 size={20} color={colors.indigo} style={{ marginRight: 10 }} />
+                                        <Text style={{ color: colors.text }}>手入力取引を置換</Text>
+                                    </View>
+                                    <Text style={{ fontSize: 18, fontWeight: 'bold', color: colors.text }}>{importResult.replaced} 件</Text>
+                                </View>
+                            )}
 
                             {importResult.failed > 0 && (
                                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>

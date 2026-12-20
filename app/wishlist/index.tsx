@@ -313,7 +313,7 @@ export default function WishlistScreen() {
     const handleToggleStatus = async (item: WishlistItem) => {
         const nextStatus = item.status === 'saving' ? 'completed' : 'saving';
         const msg = nextStatus === 'completed'
-            ? `「${item.name}」を達成・購入済みにしますか？`
+            ? `「${item.name}」を購入済みにしますか？\n積み立てた金額は元の口座に戻ります。`
             : `「${item.name}」を貯金中に戻しますか？`;
 
         Alert.alert('ステータス変更', msg, [
@@ -321,7 +321,11 @@ export default function WishlistScreen() {
             {
                 text: '変更する',
                 onPress: async () => {
-                    await updateItem({ id: item.id, status: nextStatus });
+                    try {
+                        await updateItem({ id: item.id, status: nextStatus });
+                    } catch (e: any) {
+                        Alert.alert('エラー', e.message || 'ステータスの変更に失敗しました');
+                    }
                 },
             },
         ]);
@@ -579,9 +583,11 @@ export default function WishlistScreen() {
                     </View>
                 ) : (
                     currentList.map((item) => {
-                        const progress = item.target_amount > 0
-                            ? Math.min(100, Math.round((item.saved_amount / item.target_amount) * 100))
-                            : 0;
+                        const progress = item.status === 'completed'
+                            ? 100
+                            : item.target_amount > 0
+                                ? Math.min(100, Math.round((item.saved_amount / item.target_amount) * 100))
+                                : 0;
                         const remaining = Math.max(0, item.target_amount - item.saved_amount);
 
                         return (
@@ -671,12 +677,20 @@ export default function WishlistScreen() {
                                 <View style={{ marginTop: 16 }}>
                                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-                                            <Text style={{ fontSize: 24, fontWeight: 'bold', color: item.status === 'completed' ? colors.success : colors.primary }}>
-                                                ¥{item.saved_amount.toLocaleString()}
-                                            </Text>
-                                            <Text style={{ fontSize: 13, color: colors.textMuted }}>
-                                                / ¥{item.target_amount.toLocaleString()}
-                                            </Text>
+                                            {item.status === 'completed' ? (
+                                                <Text style={{ fontSize: 16, fontWeight: 'bold', color: colors.success }}>
+                                                    購入済み
+                                                </Text>
+                                            ) : (
+                                                <>
+                                                    <Text style={{ fontSize: 24, fontWeight: 'bold', color: colors.primary }}>
+                                                        ¥{item.saved_amount.toLocaleString()}
+                                                    </Text>
+                                                    <Text style={{ fontSize: 13, color: colors.textMuted }}>
+                                                        / ¥{item.target_amount.toLocaleString()}
+                                                    </Text>
+                                                </>
+                                            )}
                                         </View>
                                         <Text style={{ fontSize: 14, fontWeight: 'bold', color: colors.textMuted }}>
                                             {progress}%
@@ -778,7 +792,12 @@ export default function WishlistScreen() {
             </ScrollView>
 
             {/* Modal: 欲しいものを追加・編集 */}
-            <Modal visible={isItemModalVisible} animationType="slide" transparent>
+            <Modal
+                visible={isItemModalVisible}
+                animationType="slide"
+                transparent
+                onRequestClose={() => setIsItemModalVisible(false)}
+            >
                 <KeyboardAvoidingView
                     behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                     style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
@@ -793,10 +812,24 @@ export default function WishlistScreen() {
                         }}
                     >
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                            <Text style={{ fontSize: 20, fontWeight: 'bold', color: colors.text }}>
+                            <Text style={{ flex: 1, marginRight: 12, fontSize: 20, fontWeight: 'bold', color: colors.text }}>
                                 {editingItem ? '欲しいものの編集' : '欲しいものを追加'}
                             </Text>
-                            <TouchableOpacity onPress={() => setIsItemModalVisible(false)}>
+                            <TouchableOpacity
+                                onPress={() => setIsItemModalVisible(false)}
+                                hitSlop={12}
+                                accessibilityRole="button"
+                                accessibilityLabel="閉じる"
+                                style={{
+                                    width: 48,
+                                    height: 48,
+                                    borderRadius: 16,
+                                    backgroundColor: colors.cardSecondary,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                }}
+                            >
                                 <X size={24} color={colors.textMuted} />
                             </TouchableOpacity>
                         </View>
@@ -945,7 +978,12 @@ export default function WishlistScreen() {
             </Modal>
 
             {/* Modal: 口座からお金を移す（積立） */}
-            <Modal visible={isSavingModalVisible} animationType="slide" transparent>
+            <Modal
+                visible={isSavingModalVisible}
+                animationType="slide"
+                transparent
+                onRequestClose={() => setIsSavingModalVisible(false)}
+            >
                 <KeyboardAvoidingView
                     behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                     style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}
@@ -970,7 +1008,13 @@ export default function WishlistScreen() {
                                     </Text>
                                 )}
                             </View>
-                            <TouchableOpacity onPress={() => setIsSavingModalVisible(false)}>
+                            <TouchableOpacity
+                                onPress={() => setIsSavingModalVisible(false)}
+                                hitSlop={12}
+                                accessibilityRole="button"
+                                accessibilityLabel="閉じる"
+                                style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+                            >
                                 <X size={24} color={colors.textMuted} />
                             </TouchableOpacity>
                         </View>
@@ -1179,7 +1223,12 @@ export default function WishlistScreen() {
             </Modal>
 
             {/* Modal: 積立履歴・内訳 */}
-            <Modal visible={isHistoryModalVisible} animationType="slide" transparent>
+            <Modal
+                visible={isHistoryModalVisible}
+                animationType="slide"
+                transparent
+                onRequestClose={() => setIsHistoryModalVisible(false)}
+            >
                 <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' }}>
                     <View
                         style={{
@@ -1191,7 +1240,7 @@ export default function WishlistScreen() {
                         }}
                     >
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                            <View>
+                            <View style={{ flex: 1, marginRight: 12 }}>
                                 <Text style={{ fontSize: 20, fontWeight: 'bold', color: colors.text }}>
                                     積立の履歴・内訳
                                 </Text>
@@ -1201,7 +1250,21 @@ export default function WishlistScreen() {
                                     </Text>
                                 )}
                             </View>
-                            <TouchableOpacity onPress={() => setIsHistoryModalVisible(false)}>
+                            <TouchableOpacity
+                                onPress={() => setIsHistoryModalVisible(false)}
+                                accessibilityRole="button"
+                                accessibilityLabel="積立履歴を閉じる"
+                                hitSlop={8}
+                                style={{
+                                    width: 48,
+                                    height: 48,
+                                    borderRadius: 16,
+                                    backgroundColor: colors.cardSecondary,
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                }}
+                            >
                                 <X size={24} color={colors.textMuted} />
                             </TouchableOpacity>
                         </View>

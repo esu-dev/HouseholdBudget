@@ -3,6 +3,18 @@ import { useTransactionStore } from '../store/useTransactionStore';
 import { emailParserService } from './emailParserService';
 import { gmailService } from './gmailService';
 import { useDeveloperStore } from '../store/useDeveloperStore';
+import type { CreateTransactionInput, Transaction } from '../types/transaction';
+
+export interface RakutenReplacementCandidate {
+  id: string;
+  accountId: string;
+  transaction: CreateTransactionInput;
+  importHash: string;
+  noticeType?: 'quick' | 'final';
+  options: Transaction[];
+  selectedTransactionId: number;
+  resolution: 'replace' | 'new';
+}
 
 export const emailImportService = {
   async importFromGmail(token: string) {
@@ -12,8 +24,10 @@ export const emailImportService = {
     const results = {
       total: 0,
       imported: 0,
+      replaced: 0,
       skipped: 0,
       failed: 0,
+      replacementCandidates: [] as RakutenReplacementCandidate[],
     };
 
     if (token === 'mock_token') {
@@ -47,8 +61,8 @@ export const emailImportService = {
 
       for (let i = 0; i < parsedTransactions.length; i++) {
         const parsed = parsedTransactions[i];
-        logger.addLog('info', `Adding transaction ${i+1}/${parsedTransactions.length}: ${parsed.payee}`);
-        
+        logger.addLog('info', `Adding transaction ${i + 1}/${parsedTransactions.length}: ${parsed.payee}`);
+
         let accountId = 'card';
         const accounts = store.accounts;
         const mappedId = await databaseService.getSetting('gmail_account_id_jcb');
@@ -72,7 +86,7 @@ export const emailImportService = {
         });
         results.imported++;
       }
-      
+
       const accountId = await databaseService.getSetting('gmail_account_id_jcb') || 'card';
       await databaseService.updateLastEmailImportedAt(accountId, new Date().toISOString());
       logger.addLog('info', 'Mock transactions added successfully');
@@ -86,15 +100,14 @@ export const emailImportService = {
     // 各口座の最終メール読み込み日時を取得して after: フィルタ用日付を生成
     const store = useTransactionStore.getState();
     const accounts = store.accounts;
+    const existingTransactions = await databaseService.getAllTransactions();
+    const pendingReplacementAccountIds = new Set<string>();
 
-    const dateMode = (await databaseService.getSetting('gmail_import_date_mode')) || 'auto';
-    const manualDateRaw = await databaseService.getSetting('gmail_import_manual_date');
-    const normalizedManualDate = manualDateRaw
-      ? manualDateRaw.trim().replace(/-/g, '/')
-      : null;
-    const isValidManualDate = Boolean(
-      normalizedManualDate && /^\d{4}\/\d{2}\/\d{2}$/.test(normalizedManualDate)
-    );
+    const getLocalDateString = (dateString: string) => {
+      const date = new Date(dateString);
+      if (isNaN(date.getTime())) return '';
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
 
     // lastEmailImportedAt が設定されていれば「1日前」の日付を返し、未設定なら null（全期間検索）
     const getAfterDate = (accountId: string | null): string | null => {
@@ -159,12 +172,12 @@ export const emailImportService = {
 
             if (parsedTransactions.length > 0) {
               results.total += parsedTransactions.length;
-              
+
               for (let i = 0; i < parsedTransactions.length; i++) {
                 const parsed = parsedTransactions[i];
                 // 1件のみの場合は従来のハッシュ、複数件の場合はインデックス付き
                 const currentHash = parsedTransactions.length > 1 ? `${fullMsg.id}_${i}` : fullMsg.id;
-                
+
                 // 重複チェック
                 const exists = await databaseService.isImportHashExists(currentHash);
                 if (exists) {
@@ -174,7 +187,7 @@ export const emailImportService = {
                 }
 
                 logger.addLog('info', `Parsed transaction: ${parsed.payee}, ${parsed.amount}円`);
-                
+
                 let accountId = 'card';
 
                 let mappedId: string | null = null;
@@ -203,6 +216,51 @@ export const emailImportService = {
                 }
 
                 const category_id = categoryMappings[parsed.payee] || 'others';
+
+                const manualTransactions = fullMsg.from.includes('rakuten-card')
+                  ? existingTransactions.filter(transaction =>
+                    transaction.account_id === accountId &&
+                    transaction.transfer_id === null &&
+                    !transaction.is_planned &&
+                    transaction.amount === parsed.amount &&
+                    (transaction.import_hash === null || (
+                      parsed.noticeType === 'final' &&
+                      transaction.payee === '楽天カード利用' &&
+                      transaction.import_hash !== null
+                    )) &&
+                    Math.abs(new Date(transaction.date).getTime() - new Date(parsed.date).getTime()) <= 1.5 * 24 * 60 * 60 * 1000
+                  )
+                  : [];
+
+                if (manualTransactions.length > 0) {
+                  const exactDateMatch = manualTransactions.find(transaction =>
+                    getLocalDateString(transaction.date) === getLocalDateString(parsed.date)
+                  );
+                  const options = [...manualTransactions].sort((a, b) =>
+                    Math.abs(new Date(a.date).getTime() - new Date(parsed.date).getTime()) -
+                    Math.abs(new Date(b.date).getTime() - new Date(parsed.date).getTime())
+                  );
+                  results.replacementCandidates.push({
+                    id: currentHash,
+                    accountId,
+                    transaction: {
+                      amount: parsed.amount,
+                      date: parsed.date,
+                      payee: parsed.payee,
+                      category_id,
+                      account_id: accountId,
+                      memo: null,
+                      import_hash: currentHash,
+                    },
+                    importHash: currentHash,
+                    noticeType: parsed.noticeType,
+                    options,
+                    selectedTransactionId: (exactDateMatch || options[0]).id,
+                    resolution: 'replace',
+                  });
+                  pendingReplacementAccountIds.add(accountId);
+                  continue;
+                }
 
                 await store.addTransaction({
                   amount: parsed.amount,
@@ -253,13 +311,12 @@ export const emailImportService = {
       }
 
       for (const accountId of mappedAccounts) {
-        await databaseService.updateLastEmailImportedAt(accountId, now);
+        if (!pendingReplacementAccountIds.has(accountId)) {
+          await databaseService.updateLastEmailImportedAt(accountId, now);
+        }
       }
-    } else {
-      logger.addLog('warn', `Skipped updating lastEmailImportedAt because ${results.failed} message(s) failed to parse.`);
-    }
 
-    logger.addLog('info', `Import process finished. Results: ${JSON.stringify(results)}`);
-    return results;
-  }
-};
+      logger.addLog('info', `Import process finished. Results: ${JSON.stringify(results)}`);
+      return results;
+    }
+  };
