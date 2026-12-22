@@ -52,7 +52,8 @@ export default function EditTransactionScreen() {
   const [tagInput, setTagInput] = useState('');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedMajorId, setSelectedMajorId] = useState<string | null>(null);
-  const [budgetMode, setBudgetMode] = useState<'full' | 'custom' | 'exclude'>('full');
+  const [budgetMode, setBudgetMode] = useState<'full' | 'custom' | 'depreciation' | 'exclude'>('full');
+  const [depreciationMonths, setDepreciationMonths] = useState('12');
   const [isImporting, setIsImporting] = useState(false);
   const [isNewCategoryModalVisible, setIsNewCategoryModalVisible] = useState(false);
   const [isNewMajorModalVisible, setIsNewMajorModalVisible] = useState(false);
@@ -459,6 +460,16 @@ export default function EditTransactionScreen() {
 
     let finalBudgetAmount: number | null = null;
     let finalExcludeFromBudget = false;
+    const isDepreciation = budgetMode === 'depreciation' && data.type === 'expense';
+    const depMonths = isDepreciation ? Math.min(120, Math.max(2, parseInt(depreciationMonths, 10) || 2)) : 1;
+    const totalAbs = Math.abs(amountNum);
+    const depBaseAmount = isDepreciation ? Math.floor(totalAbs / depMonths) : 0;
+    const depRemainder = isDepreciation ? totalAbs - depBaseAmount * depMonths : 0;
+    const depFirstAmount = depBaseAmount + depRemainder;
+    const baseMemo = (data.memo || '').trim();
+    const depTags = isDepreciation
+      ? Array.from(new Set([...(data.tags || []), '減価償却']))
+      : (data.tags || []);
 
     if (budgetMode === 'exclude') {
       finalExcludeFromBudget = true;
@@ -472,10 +483,17 @@ export default function EditTransactionScreen() {
         finalBudgetAmount = null;
         finalExcludeFromBudget = false;
       }
+    } else if (isDepreciation) {
+      finalExcludeFromBudget = false;
+      finalBudgetAmount = depFirstAmount;
     } else {
       finalExcludeFromBudget = false;
       finalBudgetAmount = null;
     }
+
+    const finalMemo = isDepreciation
+      ? (baseMemo ? `[償却 1/${depMonths}回] ${baseMemo}` : `[償却 1/${depMonths}回]`)
+      : (data.memo || null);
 
     // 自動学習除外設定の反映
     if (data.payee && data.payee.trim()) {
@@ -500,7 +518,7 @@ export default function EditTransactionScreen() {
           account_id: data.account_id,
           date: data.date.toISOString(),
           payee: data.payee || null,
-          memo: data.memo || null,
+          memo: finalMemo,
           transfer_id: null,
           fee: feeNum,
           is_deferred: !!data.is_deferred,
@@ -509,7 +527,7 @@ export default function EditTransactionScreen() {
           budget_amount: finalBudgetAmount,
           is_planned: !!data.is_planned,
           auto_delete_date: data.is_planned ? formatLocalDate(data.date) : null,
-          tags: data.tags || []
+          tags: depTags
         });
       }
     } else {
@@ -523,7 +541,7 @@ export default function EditTransactionScreen() {
           account_id: data.account_id,
           date: data.date.toISOString(),
           payee: data.payee || null,
-          memo: data.memo || null,
+          memo: finalMemo,
           fee: feeNum,
           is_deferred: !!data.is_deferred,
           exclude_from_balance: !!data.exclude_from_balance,
@@ -531,9 +549,37 @@ export default function EditTransactionScreen() {
           budget_amount: finalBudgetAmount,
           is_planned: !!data.is_planned,
           auto_delete_date: data.is_planned ? formatLocalDate(data.date) : null,
-          tags: data.tags || []
+          tags: depTags
         });
       }
+    }
+
+    if (isDepreciation && depMonths > 1) {
+      const extraTransactions = [];
+      const baseDay = data.date.getDate();
+      for (let i = 1; i < depMonths; i++) {
+        const targetYear = data.date.getFullYear();
+        const targetMonth = data.date.getMonth() + i;
+        const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+        const depDate = new Date(targetYear, targetMonth, Math.min(baseDay, lastDayOfTargetMonth));
+        extraTransactions.push({
+          amount: -depBaseAmount,
+          category_id: data.category_id || 'others',
+          account_id: data.account_id,
+          date: depDate.toISOString(),
+          payee: data.payee || null,
+          memo: baseMemo ? `[償却 ${i + 1}/${depMonths}回] ${baseMemo}` : `[償却 ${i + 1}/${depMonths}回]`,
+          fee: 0,
+          is_deferred: false,
+          exclude_from_balance: true,
+          exclude_from_budget: false,
+          budget_amount: depBaseAmount,
+          is_planned: false,
+          auto_delete_date: null,
+          tags: depTags
+        });
+      }
+      await addTransactions(extraTransactions);
     }
 
     navigateAfterAction();
@@ -1132,6 +1178,25 @@ export default function EditTransactionScreen() {
                           一部指定
                         </Text>
                       </TouchableOpacity>
+                      {transactionType === 'expense' && (
+                        <TouchableOpacity
+                          onPress={() => {
+                            setBudgetMode('depreciation');
+                            setValue('exclude_from_budget', false);
+                            setValue('budget_amount', '');
+                          }}
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            backgroundColor: budgetMode === 'depreciation' ? colors.primary : 'transparent'
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: 'bold', color: budgetMode === 'depreciation' ? '#fff' : colors.textMuted }}>
+                            償却
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                       <TouchableOpacity
                         onPress={() => {
                           setBudgetMode('exclude');
@@ -1152,6 +1217,72 @@ export default function EditTransactionScreen() {
                     </View>
                   </View>
 
+                  {budgetMode === 'depreciation' && transactionType === 'expense' && (() => {
+                    const months = Math.min(120, Math.max(2, parseInt(depreciationMonths, 10) || 2));
+                    const total = Math.abs(Number(watchAmount) || 0);
+                    const base = Math.floor(total / months);
+                    const rem = total - base * months;
+                    const first = base + rem;
+                    return (
+                      <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                          <Text style={{ fontSize: 12, fontWeight: '600', color: colors.text }}>
+                            分割回数（月数）
+                          </Text>
+                          <View style={{ flexDirection: 'row', gap: 4 }}>
+                            {['3', '6', '12', '24', '36'].map(m => (
+                              <TouchableOpacity
+                                key={m}
+                                onPress={() => setDepreciationMonths(m)}
+                                style={{
+                                  backgroundColor: depreciationMonths === m ? colors.primary : (isDark ? '#334155' : '#e2e8f0'),
+                                  paddingHorizontal: 7,
+                                  paddingVertical: 3,
+                                  borderRadius: 6
+                                }}
+                              >
+                                <Text style={{ fontSize: 10, color: depreciationMonths === m ? '#fff' : colors.text, fontWeight: '600' }}>{m}回</Text>
+                              </TouchableOpacity>
+                            ))}
+                          </View>
+                        </View>
+                        <View style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: colors.card,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6
+                        }}>
+                          <TextInput
+                            value={depreciationMonths}
+                            onChangeText={(t) => setDepreciationMonths(t.replace(/[^0-9]/g, ''))}
+                            keyboardType="numeric"
+                            placeholder="12"
+                            placeholderTextColor={colors.textMuted}
+                            style={{
+                              flex: 1,
+                              fontSize: 14,
+                              fontWeight: 'bold',
+                              color: colors.text,
+                              padding: 0
+                            }}
+                          />
+                          <Text style={{ fontSize: 12, fontWeight: 'bold', color: colors.textMuted, marginLeft: 6 }}>ヶ月</Text>
+                        </View>
+                        {total > 0 && (
+                          <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '600', marginTop: 6 }}>
+                            今月: ¥{first.toLocaleString()} / 翌月以降: ¥{base.toLocaleString()} × {months - 1}回
+                          </Text>
+                        )}
+                        <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 3 }}>
+                          ※2回目以降は残高計算から除外され、各月の予算のみに計上されます
+                        </Text>
+                      </View>
+                    );
+                  })()}
                   {budgetMode === 'custom' && (
                     <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
