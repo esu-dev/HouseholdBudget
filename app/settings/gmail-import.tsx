@@ -21,7 +21,7 @@ if (!isExpoGo) {
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { AlertCircle, Calendar, CheckCircle2, ChevronLeft, Info, LogOut, Mail, RefreshCw, Terminal } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppColorScheme } from '../../hooks/useAppColorScheme';
 import { databaseService } from '../../services/database';
@@ -153,7 +153,28 @@ export default function GmailImportScreen() {
         const accountId = mappings[mappingKey];
         const accountName = accounts.find(a => a.id === accountId)?.name || '未設定（自動判別）';
 
-        return (
+        const handleCopyLogs = async () => {
+        if (logs.length === 0) {
+            Alert.alert('情報', 'コピーするログがありません。');
+            return;
+        }
+        const text = logs
+            .map(log => `${new Date(log.timestamp).toLocaleTimeString()} [${log.level.toUpperCase()}] ${log.message}`)
+            .join('\n');
+
+        try {
+            if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+                await navigator.clipboard.writeText(text);
+                Alert.alert('完了', 'デバッグログをクリップボードにコピーしました。');
+            } else {
+                await Share.share({ message: text });
+            }
+        } catch (e: any) {
+            Alert.alert('エラー', `ログのコピーに失敗しました: ${e.message}`);
+        }
+    };
+
+    return (
             <TouchableOpacity
                 onPress={() => showAccountPicker(mappingKey, title)}
                 style={{
@@ -308,6 +329,27 @@ export default function GmailImportScreen() {
         setImportResult(null);
     };
 
+    const handleCopyLogs = async () => {
+        if (logs.length === 0) {
+            Alert.alert('情報', 'コピーするログがありません。');
+            return;
+        }
+        const text = logs
+            .map(log => `${new Date(log.timestamp).toLocaleTimeString()} [${log.level.toUpperCase()}] ${log.message}`)
+            .join('\n');
+
+        try {
+            if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+                await navigator.clipboard.writeText(text);
+                Alert.alert('完了', 'デバッグログをクリップボードにコピーしました。');
+            } else {
+                await Share.share({ message: text });
+            }
+        } catch (e: any) {
+            Alert.alert('エラー', `ログのコピーに失敗しました: ${e.message}`);
+        }
+    };
+
     return (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'left', 'right']}>
             <Stack.Screen options={{ headerShown: false }} />
@@ -353,7 +395,28 @@ export default function GmailImportScreen() {
                                 </Text>
                                 {candidate.options.map(transaction => {
                                     const isSelected = candidate.resolution === 'replace' && candidate.selectedTransactionId === transaction.id;
-                                    return (
+                                    const handleCopyLogs = async () => {
+        if (logs.length === 0) {
+            Alert.alert('情報', 'コピーするログがありません。');
+            return;
+        }
+        const text = logs
+            .map(log => `${new Date(log.timestamp).toLocaleTimeString()} [${log.level.toUpperCase()}] ${log.message}`)
+            .join('\n');
+
+        try {
+            if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+                await navigator.clipboard.writeText(text);
+                Alert.alert('完了', 'デバッグログをクリップボードにコピーしました。');
+            } else {
+                await Share.share({ message: text });
+            }
+        } catch (e: any) {
+            Alert.alert('エラー', `ログのコピーに失敗しました: ${e.message}`);
+        }
+    };
+
+    return (
                                         <TouchableOpacity
                                             key={transaction.id}
                                             onPress={() => setReplacementCandidates(previous => previous.map(item =>
@@ -669,6 +732,12 @@ export default function GmailImportScreen() {
                                     style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: colors.card }}
                                 >
                                     <Text style={{ fontSize: 12, color: colors.indigo }}>{showLogs ? '閉じる' : '表示'}</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={handleCopyLogs}
+                                    style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: colors.card }}
+                                >
+                                    <Text style={{ fontSize: 12, color: colors.indigo }}>コピー</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
                                     onPress={clearLogs}

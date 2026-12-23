@@ -108,13 +108,28 @@ export const gmailService = {
     };
 
     let body = '';
-    if (data.payload.parts) {
-      const textPart = data.payload.parts.find((p: any) => p.mimeType === 'text/plain');
-      if (textPart && textPart.body.data) {
+    const payload = data.payload;
+    if (payload.parts) {
+      const textPart = payload.parts.find((p: any) => p.mimeType === 'text/plain');
+      if (textPart && textPart.body?.data) {
         body = decodeBase64(textPart.body.data);
       }
-    } else if (data.payload.body.data) {
-      body = decodeBase64(data.payload.body.data);
+      if (!body) {
+        const partSummary = payload.parts
+          .map((p: any) => `${p.mimeType}(data=${!!p.body?.data},subParts=${p.parts?.length || 0})`)
+          .join(', ');
+        logger.addLog(
+          'warn',
+          `[gmailService] text/plain body is empty (id=${messageId}, subject="${subject}", mimeType=${payload.mimeType}, parts=[${partSummary}])`
+        );
+      }
+    } else if (payload.body?.data) {
+      body = decodeBase64(payload.body.data);
+    } else {
+      logger.addLog(
+        'warn',
+        `[gmailService] payload has no parts and no body data (id=${messageId}, subject="${subject}", mimeType=${payload.mimeType})`
+      );
     }
 
     return {

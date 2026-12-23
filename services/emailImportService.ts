@@ -180,7 +180,7 @@ export const emailImportService = {
             // メッセージ本文取得
             logger.addLog('debug', `Fetching message details for ${msg.id}...`);
             const fullMsg = await gmailService.getMessage(token, msg.id);
-            logger.addLog('debug', `Message from: ${fullMsg.from}`);
+            logger.addLog('debug', `Message from: ${fullMsg.from}, subject: ${fullMsg.subject}, date: ${fullMsg.date}, bodyLen: ${fullMsg.body.length}`);
 
             // パース実行
             const parsedTransactions = emailParserService.parseEmail(fullMsg.from, fullMsg.body, fullMsg.id);

@@ -25,6 +25,14 @@ class RakutenCardParser implements EmailParser {
       .replace(/&nbsp;|&#160;/gi, ' ')
       .replace(/&yen;|&#165;/gi, '円');
 
+    if (normalizedBody.trim().length === 0) {
+      logger.addLog(
+        'error',
+        `[RakutenCardParser] メール本文が空のため解析できませんでした (id=${messageId}, rawBodyLen=${body.length})`
+      );
+      return [];
+    }
+
     const hasFinalHeader = /ご利用日\s*ご利用先\s*ご利用金額/.test(normalizedBody);
     if (hasFinalHeader) {
       const finalNoticePattern = /(\d{4}\/\d{2}\/\d{2})\s+([^\r\n\t]+?)\s+([\d,]+)\s*円/g;
